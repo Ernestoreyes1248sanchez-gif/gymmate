@@ -1,0 +1,70 @@
+{
+  "name": "gymmate",
+  "version": "0.1.0",
+  "description": "GYMMATE - Sistema de gestion para gimnasios: socios, membresias, pagos, asistencia y recordatorios por WhatsApp",
+  "main": "main.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "electron": "electron .",
+    "db:test": "node scripts/probar-conexion.js",
+    "seed:reset": "node scripts/reiniciar-demo.js",
+    "test": "node --test tests/utils.test.js tests/api.test.js",
+    "build": "electron-builder --win",
+    "build:portable": "electron-builder --win portable"
+  },
+  "keywords": [
+    "gym",
+    "gimnasio",
+    "gestion",
+    "whatsapp"
+  ],
+  "author": "Saul Ernesto Reyes Sanchez",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.7.4",
+    "jsonwebtoken": "^9.0.3"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.gymmate.app",
+    "productName": "GYMMATE",
+    "forceCodeSigning": false,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "public/**/*",
+      "src/**/*",
+      "server.js",
+      "main.js",
+      "preload.js",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "GYMMATE.exe"
+    }
+  }
+}

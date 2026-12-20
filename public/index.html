@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="GYMMATE - Sistema de gestión para gimnasios: socios, membresías, pagos, asistencia y recordatorios por WhatsApp.">
+    <meta name="theme-color" content="#D32F2F">
+    <title>GYMMATE · Gestión de Gimnasios</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316a34a'/%3E%3Cpath d='M12 27h5v10h-5zM47 27h5v10h-5zM19 21h7v22h-7zM38 21h7v22h-7zM26 29h12v6H26z' fill='%23ffffff'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- ================= LOGIN ================= -->
+    <section id="loginScreen" class="login-screen">
+        <div class="login-panel login-brand">
+            <div class="login-brand-bg" aria-hidden="true"></div>
+            <div class="login-brand-content">
+                <div class="brand-logo">
+                    <span class="material-symbols-outlined">fitness_center</span>
+                </div>
+                <span class="login-eyebrow">GYMMATE</span>
+                <h1>Tu gimnasio,<br>bien administrado.</h1>
+                <p class="login-brand-text">Socios, membresías, pagos, asistencia y recordatorios por WhatsApp en un solo lugar.</p>
+                <ul class="login-features">
+                    <li><span class="material-symbols-outlined">group</span>Control de socios y membresías</li>
+                    <li><span class="material-symbols-outlined">payments</span>Pagos, gastos y ganancias del mes</li>
+                    <li><span class="material-symbols-outlined">notifications_active</span>Recordatorios de vencimiento por WhatsApp</li>
+                    <li><span class="material-symbols-outlined">how_to_reg</span>Check-in diario de asistencias</li>
+                </ul>
+            </div>
+            <div class="login-brand-footer">
+                <span class="material-symbols-outlined">verified_user</span>
+                <span>Datos locales y seguros · Hecho para gimnasios</span>
+            </div>
+        </div>
+
+        <div class="login-panel login-form-panel">
+            <form id="loginForm" class="login-form" novalidate autocomplete="on">
+                <div class="login-form-logo">
+                    <span class="material-symbols-outlined">fitness_center</span>
+                    <span>GYMMATE</span>
+                </div>
+                <h2>Bienvenido de nuevo</h2>
+                <p class="muted">Ingresa con tu cuenta para administrar el gimnasio.</p>
+
+                <div class="field">
+                    <label for="loginUsuario">Usuario o correo electrónico</label>
+                    <div class="input-icon">
+                        <span class="material-symbols-outlined">person</span>
+                        <input id="loginUsuario" name="usuario" type="text" placeholder="Ej. admin" autocomplete="username" required maxlength="120">
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="loginContrasena">Contraseña</label>
+                    <div class="input-icon">
+                        <span class="material-symbols-outlined">lock</span>
+                        <input id="loginContrasena" name="contrasena" type="password" placeholder="Tu contraseña" autocomplete="current-password" required>
+                        <button type="button" id="loginVerPass" class="input-trailing icon-btn" data-action="login-ver-pass" aria-label="Mostrar contraseña" title="Mostrar u ocultar contraseña">
+                            <span class="material-symbols-outlined">visibility</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="loginError" class="form-error hidden" role="alert"></div>
+
+                <button type="submit" id="loginSubmit" class="btn btn-primary btn-block btn-lg">
+                    <span class="material-symbols-outlined">login</span>
+                    <span>Iniciar sesión</span>
+                </button>
+
+                <div class="login-demo">
+                    <div class="login-demo-title">
+                        <span class="material-symbols-outlined">info</span>
+                        Cuentas de demostración
+                    </div>
+                    <div class="login-demo-grid">
+                        <button type="button" class="demo-cred" data-action="usar-demo" data-usuario="admin" data-clave="admin123">
+                            <strong>Administrador</strong><span>admin / admin123</span>
+                        </button>
+                        <button type="button" class="demo-cred" data-action="usar-demo" data-usuario="recepcion" data-clave="recepcion123">
+                            <strong>Recepcionista</strong><span>recepcion / recepcion123</span>
+                        </button>
+                        <button type="button" class="demo-cred" data-action="usar-demo" data-usuario="entrenador" data-clave="entrenador123">
+                            <strong>Entrenador</strong><span>entrenador / entrenador123</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <!-- ================= APLICACION ================= -->
+    <div id="appShell" class="app-shell hidden">
+        <header class="topbar">
+            <button id="btnMenu" class="icon-btn menu-toggle" data-action="toggle-menu" aria-label="Abrir menú" title="Menú">
+                <span class="material-symbols-outlined">menu</span>
+            </button>
+            <div class="topbar-brand">
+                <span class="brand-mark material-symbols-outlined">fitness_center</span>
+                <div class="topbar-brand-text">
+                    <strong id="topbarGym">GYMMATE</strong>
+                    <span id="topbarFecha">—</span>
+                </div>
+            </div>
+
+            <div class="topbar-actions">
+                <div class="dropdown" id="notifDropdown">
+                    <button id="btnNotif" class="icon-btn topbar-icon" data-action="toggle-notif" aria-label="Notificaciones" title="Notificaciones">
+                        <span class="material-symbols-outlined">notifications</span>
+                        <span id="notifBadge" class="badge hidden">0</span>
+                    </button>
+                    <div id="notifPanel" class="dropdown-panel notif-panel hidden">
+                        <div class="dropdown-head">
+                            <strong>Notificaciones</strong>
+                            <button type="button" class="link-btn" data-action="leer-notificaciones">Marcar todas como leídas</button>
+                        </div>
+                        <div id="notifLista" class="notif-lista"></div>
+                    </div>
+                </div>
+
+                <div class="dropdown" id="perfilDropdown">
+                    <button id="btnPerfil" class="profile-btn" data-action="toggle-perfil" aria-haspopup="true">
+                        <span id="perfilAvatar" class="avatar avatar-sm">GY</span>
+                        <span class="profile-text">
+                            <strong id="perfilNombre">Usuario</strong>
+                            <small id="perfilRol">Rol</small>
+                        </span>
+                        <span class="material-symbols-outlined">expand_more</span>
+                    </button>
+                    <div id="perfilPanel" class="dropdown-panel perfil-panel hidden">
+                        <button type="button" class="dropdown-item" data-action="cambiar-password">
+                            <span class="material-symbols-outlined">key</span>Cambiar contraseña
+                        </button>
+                        <button type="button" class="dropdown-item danger" data-action="cerrar-sesion">
+                            <span class="material-symbols-outlined">logout</span>Cerrar sesión
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <div class="app-body">
+            <aside id="sidebar" class="sidebar">
+                <nav id="navMenu" class="nav-menu" aria-label="Menú principal"></nav>
+                <div id="sidebarFooter" class="sidebar-footer"></div>
+            </aside>
+            <div id="sidebarOverlay" class="sidebar-overlay" data-action="cerrar-menu"></div>
+            <main id="mainContent" class="main-content">
+                <div id="viewRoot" class="view-root"></div>
+            </main>
+        </div>
+    </div>
+
+    <!-- ================= MODAL GENERICO ================= -->
+    <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal" id="modalBox">
+            <div class="modal-head">
+                <h3 id="modalTitle"></h3>
+                <button type="button" class="icon-btn" id="modalClose" data-action="modal-close" aria-label="Cerrar" title="Cerrar">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div id="modalBody" class="modal-body"></div>
+        </div>
+    </div>
+
+    <!-- ================= TOASTS ================= -->
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script src="utils.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
