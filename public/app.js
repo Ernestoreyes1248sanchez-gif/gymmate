@@ -15,15 +15,15 @@
     const ROLES_STAFF = ['Administrador', 'Recepcionista'];
 
     const NAV = [
-        { id: 'inicio', label: 'Inicio', icon: 'dashboard', grupo: 'Principal', roles: ROLES_TODAS },
-        { id: 'socios', label: 'Socios', icon: 'group', grupo: 'Principal', roles: ROLES_TODAS },
-        { id: 'planes', label: 'Planes', icon: 'workspace_premium', grupo: 'Principal', roles: ROLES_TODAS },
-        { id: 'asistencia', label: 'Asistencia', icon: 'how_to_reg', grupo: 'Principal', roles: ROLES_TODAS },
-        { id: 'pagos', label: 'Pagos', icon: 'payments', grupo: 'Gestión', roles: ROLES_STAFF },
-        { id: 'recordatorios', label: 'Recordatorios', icon: 'notifications_active', grupo: 'Gestión', roles: ROLES_STAFF },
-        { id: 'gastos', label: 'Gastos', icon: 'receipt_long', grupo: 'Gestión', roles: ['Administrador'] },
-        { id: 'usuarios', label: 'Usuarios', icon: 'manage_accounts', grupo: 'Administración', roles: ['Administrador'] },
-        { id: 'configuracion', label: 'Configuración', icon: 'settings', grupo: 'Administración', roles: ['Administrador'] }
+        { id: 'inicio', label: 'Inicio', icon: 'dashboard', grupo: 'Principal', roles: ROLES_TODAS, desc: 'Resumen general del gimnasio' },
+        { id: 'socios', label: 'Socios', icon: 'group', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Altas, fichas y vencimientos' },
+        { id: 'planes', label: 'Planes', icon: 'workspace_premium', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Membresías, precios y duración' },
+        { id: 'asistencia', label: 'Asistencia', icon: 'how_to_reg', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Check-in diario de socios' },
+        { id: 'pagos', label: 'Pagos', icon: 'payments', grupo: 'Finanzas', roles: ROLES_STAFF, desc: 'Ingresos y renovaciones' },
+        { id: 'gastos', label: 'Gastos', icon: 'receipt_long', grupo: 'Finanzas', roles: ['Administrador'], desc: 'Salidas de dinero y ganancia' },
+        { id: 'recordatorios', label: 'Recordatorios', icon: 'notifications_active', grupo: 'Comunicación', roles: ROLES_STAFF, desc: 'Avisos de vencimiento por WhatsApp' },
+        { id: 'usuarios', label: 'Usuarios', icon: 'manage_accounts', grupo: 'Administración', roles: ['Administrador'], desc: 'Cuentas, roles y accesos' },
+        { id: 'configuracion', label: 'Configuración', icon: 'settings', grupo: 'Administración', roles: ['Administrador'], desc: 'Gimnasio, WhatsApp y plantillas' }
     ];
 
     const FILTROS_SOCIOS = [
@@ -407,7 +407,7 @@
             }
             const badge = n.id === 'recordatorios' && state.navBadgeRecordatorios > 0
                 ? `<span class="nav-count">${state.navBadgeRecordatorios > 99 ? '99+' : state.navBadgeRecordatorios}</span>` : '';
-            html += `<button type="button" class="nav-item" data-action="nav" data-vista="${n.id}"><span class="material-symbols-outlined">${n.icon}</span><span>${esc(n.label)}</span>${badge}</button>`;
+            html += `<button type="button" class="nav-item" data-action="nav" data-vista="${n.id}" title="${esc(n.desc || n.label)}"><span class="material-symbols-outlined">${n.icon}</span><span>${esc(n.label)}</span>${badge}</button>`;
         }
         $('#navMenu').innerHTML = html;
         $('#sidebarFooter').innerHTML = `
@@ -849,6 +849,32 @@
         </div>`;
     }
 
+    // Encabezado de bloque para ordenar el contenido de una vista.
+    function bloqueHTML(titulo, subtitulo, contenido, accion) {
+        return `<section class="bloque">
+            <div class="bloque-head">
+                <div>
+                    <h2>${esc(titulo)}</h2>
+                    ${subtitulo ? `<p>${esc(subtitulo)}</p>` : ''}
+                </div>
+                ${accion ? `<div class="bloque-acciones">${accion}</div>` : ''}
+            </div>
+            ${contenido}
+        </section>`;
+    }
+
+    // Tarjeta compacta para resúmenes de periodo (pagos, gastos).
+    function miniStat(icon, tono, valorHTML, label, extra) {
+        return `<div class="mini-stat">
+            <span class="mini-icon ${tono}"><span class="material-symbols-outlined">${icon}</span></span>
+            <div class="mini-info">
+                <small>${esc(label)}</small>
+                <strong>${valorHTML}</strong>
+                ${extra ? `<span>${esc(extra)}</span>` : ''}
+            </div>
+        </div>`;
+    }
+
     function chartHTML(serie) {
         if (!serie || !serie.length) return `<div class="vacio">Sin datos para graficar.</div>`;
         const max = Math.max(1, ...serie.map(s => Math.max(Number(s.ingresos) || 0, Number(s.gastos) || 0)));
@@ -924,25 +950,15 @@
         const c = d.conteo;
         const f = d.finanzas;
         const staff = esStaff();
-
-        const cards = [];
-        cards.push(statCard('group', 'verde', fmtNumero(c.vigentes), 'Socios vigentes', `${fmtNumero(c.activos)} activos · ${fmtNumero(c.porVencer)} por vencer`));
-        cards.push(statCard('schedule', 'ambar', fmtNumero(c.porVencer), 'Por vencer', `Aviso dentro de ${Number((state.cfg && state.cfg.DiasAviso) ?? 3)} día(s)`));
-        cards.push(statCard('error', 'rojo', fmtNumero(c.vencidos), 'Vencidos', `${fmtNumero(c.inactivos)} socio(s) inactivo(s)`));
-        if (staff) {
-            cards.push(statCard('trending_up', 'azul', fmtDinero(f.ingresosMes), 'Ingresos del mes', `Hoy: ${dinero(f.ingresosHoy)}`));
-            cards.push(statCard('receipt_long', 'rojo', fmtDinero(f.gastosMes), 'Gastos del mes', 'Gastos activos registrados'));
-            cards.push(statCard(f.gananciaMes >= 0 ? 'savings' : 'warning', f.gananciaMes >= 0 ? 'verde' : 'rojo', fmtDinero(f.gananciaMes), 'Ganancia del mes', `${fmtNumero(f.sociosNuevosMes)} socio(s) nuevo(s)`));
-        } else {
-            cards.push(statCard('person_add', 'azul', fmtNumero(f.sociosNuevosMes), 'Socios nuevos del mes', 'Inscritos en el mes en curso'));
-        }
-        cards.push(statCard('how_to_reg', 'gris', fmtNumero(d.asistenciasHoy), 'Asistencias hoy', 'Ingresos registrados hoy'));
+        const diasAviso = Number((state.cfg && state.cfg.DiasAviso) ?? 3);
+        const vencenHoy = (d.porVencer || []).filter(s => Number(s.DiasRestantes) === 0).length;
 
         const acciones = [];
         if (staff) {
             acciones.push(`<button type="button" class="btn btn-primary" data-action="nuevo-socio"><span class="material-symbols-outlined">person_add</span>Nuevo socio</button>`);
             acciones.push(`<button type="button" class="btn btn-outline" data-action="nuevo-pago"><span class="material-symbols-outlined">payments</span>Registrar pago</button>`);
         }
+        acciones.push(`<button type="button" class="btn ${staff ? 'btn-outline' : 'btn-primary'}" data-action="nav" data-vista="asistencia"><span class="material-symbols-outlined">how_to_reg</span>Registrar ingreso</button>`);
 
         const bannerPendientes = staff && d.recordatoriosPendientes > 0
             ? `<div class="banner ambar">
@@ -955,39 +971,85 @@
         const cardPorVencer = `<div class="card">
             <div class="card-head">
                 <h3><span class="material-symbols-outlined">upcoming</span>Próximos a vencer</h3>
-                <button type="button" class="link-btn" data-action="nav" data-vista="socios">Ver socios</button>
+                <span class="card-sub">${fmtNumero(c.porVencer)} en total</span>
             </div>
             ${listaPorVencerHTML(d.porVencer)}
         </div>`;
 
         const cardVencidos = `<div class="card">
-            <div class="card-head"><h3><span class="material-symbols-outlined">event_busy</span>Vencidos recientes</h3><span class="card-sub">${fmtNumero(c.vencidos)} en total</span></div>
+            <div class="card-head">
+                <h3><span class="material-symbols-outlined">event_busy</span>Vencidos recientes</h3>
+                <span class="card-sub">${fmtNumero(c.vencidos)} en total</span>
+            </div>
             ${vencidosRecientesHTML(d.vencidosRecientes)}
         </div>`;
 
-        let contenido;
+        const bloques = [];
+
+        bloques.push(bloqueHTML(
+            'Socios',
+            'Estado general de las membresías',
+            `<div class="stat-grid">
+                ${statCard('group', 'verde', fmtNumero(c.vigentes), 'Socios vigentes', `${fmtNumero(c.activos)} activos · ${fmtNumero(c.porVencer)} por vencer`)}
+                ${statCard('schedule', 'ambar', fmtNumero(c.porVencer), 'Por vencer', `Aviso dentro de ${diasAviso} día(s)`)}
+                ${statCard('error', 'rojo', fmtNumero(c.vencidos), 'Vencidos', `${fmtNumero(c.inactivos)} socio(s) inactivo(s)`)}
+            </div>`,
+            `<button type="button" class="btn btn-sm btn-outline" data-action="nav" data-vista="socios">Ver socios</button>`
+        ));
+
+        const cardsHoy = [
+            statCard('how_to_reg', 'gris', fmtNumero(d.asistenciasHoy), 'Asistencias hoy', 'Ingresos registrados hoy'),
+            staff
+                ? statCard('trending_up', 'azul', fmtDinero(f.ingresosHoy), 'Ingresos de hoy', 'Pagos registrados hoy')
+                : statCard('person_add', 'azul', fmtNumero(f.sociosNuevosMes), 'Socios nuevos del mes', 'Inscritos en el mes en curso'),
+            statCard('event', 'ambar', fmtNumero(vencenHoy), 'Vencen hoy', 'Renovaciones para hoy')
+        ].join('');
+        bloques.push(bloqueHTML(
+            'Hoy',
+            `Movimiento del ${U.formatearFechaLarga(d.fecha)}`,
+            `<div class="stat-grid">${cardsHoy}</div>`
+        ));
+
         if (staff) {
-            contenido = `
-                <div class="grid-2">
-                    <div class="card">
-                        <div class="card-head">
-                            <h3><span class="material-symbols-outlined">bar_chart</span>Ingresos vs. gastos</h3>
-                            <div class="chart-legend"><span><i class="legend-dot ingresos"></i>Ingresos</span><span><i class="legend-dot gastos"></i>Gastos</span></div>
-                        </div>
-                        ${chartHTML(d.serie)}
-                    </div>
-                    ${cardPorVencer}
+            const cardsFinanzas = [
+                statCard('trending_up', 'azul', fmtDinero(f.ingresosMes), 'Ingresos del mes', 'Pagos activos del mes'),
+                statCard('receipt_long', 'rojo', fmtDinero(f.gastosMes), 'Gastos del mes', 'Gastos activos registrados'),
+                statCard(f.gananciaMes >= 0 ? 'savings' : 'warning', f.gananciaMes >= 0 ? 'verde' : 'rojo', fmtDinero(f.gananciaMes), 'Ganancia del mes', `${fmtNumero(f.sociosNuevosMes)} socio(s) nuevo(s)`)
+            ].join('');
+            bloques.push(bloqueHTML(
+                'Finanzas del mes',
+                'Ingresos, gastos y ganancia acumulada',
+                `<div class="stat-grid">${cardsFinanzas}</div>`,
+                `<button type="button" class="btn btn-sm btn-outline" data-action="nav" data-vista="pagos">Ver pagos</button>`
+            ));
+        }
+
+        bloques.push(bloqueHTML(
+            'Requieren atención',
+            'Socios por vencer o vencidos que necesitan seguimiento',
+            `<div class="grid-2-igual">${cardPorVencer}${cardVencidos}</div>`,
+            staff && d.recordatoriosPendientes > 0
+                ? `<button type="button" class="btn btn-sm btn-outline" data-action="nav" data-vista="recordatorios"><span class="material-symbols-outlined">notifications_active</span>Avisar por WhatsApp</button>`
+                : ''
+        ));
+
+        if (staff) {
+            const cardChart = `<div class="card">
+                <div class="card-head">
+                    <h3><span class="material-symbols-outlined">bar_chart</span>Ingresos vs. gastos</h3>
+                    <div class="chart-legend"><span><i class="legend-dot ingresos"></i>Ingresos</span><span><i class="legend-dot gastos"></i>Gastos</span></div>
                 </div>
-                <div class="grid-2">
-                    <div class="card">
-                        <div class="card-head"><h3><span class="material-symbols-outlined">payments</span>Últimos pagos</h3><button type="button" class="link-btn" data-action="nav" data-vista="pagos">Ver todos</button></div>
-                        ${ultimosPagosHTML(d.ultimosPagos)}
-                    </div>
-                    ${cardVencidos}
-                </div>`;
-        } else {
-            contenido = `
-                <div class="grid-2-igual">${cardPorVencer}${cardVencidos}</div>`;
+                ${chartHTML(d.serie)}
+            </div>`;
+            const cardUltimosPagos = `<div class="card">
+                <div class="card-head"><h3><span class="material-symbols-outlined">payments</span>Últimos pagos</h3><button type="button" class="link-btn" data-action="nav" data-vista="pagos">Ver todos</button></div>
+                ${ultimosPagosHTML(d.ultimosPagos)}
+            </div>`;
+            bloques.push(bloqueHTML(
+                'Movimiento del mes',
+                'Comparativo de los últimos 6 meses y pagos recientes',
+                `<div class="grid-2">${cardChart}${cardUltimosPagos}</div>`
+            ));
         }
 
         root.innerHTML = `
@@ -998,9 +1060,8 @@
                 </div>
                 <div class="page-actions">${acciones.join('')}</div>
             </div>
-            <div class="stat-grid">${cards.join('')}</div>
             ${bannerPendientes}
-            ${contenido}`;
+            ${bloques.join('')}`;
     }
 
     // ==================== SOCIOS ====================
@@ -1031,6 +1092,10 @@
                 </div>
             </div>
             <div class="card">
+                <div class="card-head">
+                    <h3><span class="material-symbols-outlined">group</span>Directorio de socios</h3>
+                    <span class="card-sub" id="sociosResumen"></span>
+                </div>
                 <div class="toolbar mb-2">
                     <div class="filtros" id="sociosChips"></div>
                     <div class="search-box">
@@ -1072,6 +1137,10 @@
             filas = filas.filter(s => U.normalizarTexto(
                 [s.Nombre, s.Telefono, s.Email, s.DUI, s.PlanNombre].filter(Boolean).join(' ')
             ).includes(q));
+        }
+        const resumen = $('#sociosResumen');
+        if (resumen) {
+            resumen.textContent = `${fmtNumero(filas.length)} de ${fmtNumero((state.sociosTodos || []).length)} socio(s)`;
         }
         if (!filas.length) {
             cont.innerHTML = `<div class="tabla-vacia">
@@ -1490,7 +1559,7 @@
         const admin = esAdmin();
         const simbolo = (state.cfg && state.cfg.SimboloMoneda) || '$';
 
-        const cards = planes.map(p => {
+        const planCardHTML = (p) => {
             const activo = Number(p.Activo) === 1;
             const acciones = [];
             if (admin) {
@@ -1509,7 +1578,25 @@
                 </div>
                 ${acciones.length ? `<div class="plan-actions">${acciones.join('')}</div>` : ''}
             </div>`;
-        }).join('');
+        };
+
+        const activos = planes.filter(p => Number(p.Activo) === 1);
+        const inactivos = planes.filter(p => Number(p.Activo) !== 1);
+        const seccionPlanes = (titulo, subtitulo, lista) => bloqueHTML(
+            titulo,
+            subtitulo,
+            `<div class="plan-grid">${lista.map(planCardHTML).join('')}</div>`
+        );
+
+        let contenidoPlanes;
+        if (!planes.length) {
+            contenidoPlanes = `<div class="card"><div class="vacio"><span class="material-symbols-outlined">workspace_premium</span><strong>Sin planes registrados</strong>${admin ? 'Crea el primer plan de membresía del gimnasio.' : 'El administrador aún no ha creado planes.'}</div></div>`;
+        } else {
+            contenidoPlanes = [
+                activos.length ? seccionPlanes('Planes activos', `${activos.length} plan(es) disponibles para nuevas membresías`, activos) : '',
+                inactivos.length ? seccionPlanes('Planes inactivos', 'Se conservan en el historial, pero no se pueden elegir en pagos nuevos', inactivos) : ''
+            ].join('');
+        }
 
         $('#viewRoot').innerHTML = `
             <div class="page-head">
@@ -1518,9 +1605,7 @@
                     ${admin ? `<button type="button" class="btn btn-primary" data-action="nuevo-plan"><span class="material-symbols-outlined">add</span>Nuevo plan</button>` : ''}
                 </div>
             </div>
-            ${planes.length
-                ? `<div class="plan-grid">${cards}</div>`
-                : `<div class="card"><div class="vacio"><span class="material-symbols-outlined">workspace_premium</span><strong>Sin planes registrados</strong>${admin ? 'Crea el primer plan de membresía del gimnasio.' : 'El administrador aún no ha creado planes.'}</div></div>`}`;
+            ${contenidoPlanes}`;
     }
 
     async function modalPlan(id) {
@@ -1674,6 +1759,7 @@
                     <button type="button" class="btn btn-primary" data-action="nuevo-pago"><span class="material-symbols-outlined">add_card</span>Registrar pago</button>
                 </div>
             </div>
+            <div id="pagosResumen" class="resumen-grid"></div>
             <div class="card">
                 <div class="toolbar mb-2">
                     <div class="filtros" id="pagosRangos">
@@ -1689,7 +1775,6 @@
                         </div>
                     </div>
                 </div>
-                <div id="pagosTotales" class="chips mb-2"></div>
                 <div id="pagosLista">${skeleCargandoInline()}</div>
             </div>`;
         await cargarPagos();
@@ -1711,11 +1796,13 @@
             const filas = data.data || [];
             state.pagosLista = filas;
             const tot = data.totales || {};
-            const totalesCont = $('#pagosTotales');
-            if (totalesCont) {
-                totalesCont.innerHTML = `<span class="chip chip-vigente"><span class="material-symbols-outlined">payments</span>Ingresos: ${fmtDinero(tot.ingresos)}</span>
-                    <span class="chip chip-neutral">${fmtNumero(tot.cantidad)} pago(s)</span>
-                    ${tot.anulados ? `<span class="chip chip-anulado">${fmtNumero(tot.anulados)} anulado(s)</span>` : ''}`;
+            const resumenCont = $('#pagosResumen');
+            if (resumenCont) {
+                resumenCont.innerHTML = [
+                    miniStat('payments', 'verde', fmtDinero(tot.ingresos), 'Ingresos del periodo', `${fmtNumero(tot.cantidad)} pago(s) activo(s)`),
+                    miniStat('receipt_long', 'azul', fmtNumero(tot.cantidad), 'Pagos registrados', 'En el periodo seleccionado'),
+                    miniStat('block', 'rojo', fmtNumero(tot.anulados || 0), 'Pagos anulados', 'No suman a los ingresos')
+                ].join('');
             }
             if (!filas.length) {
                 cont2.innerHTML = `<div class="tabla-vacia"><span class="material-symbols-outlined">receipt_long</span><strong>Sin pagos en este periodo</strong>Cambia los filtros o registra un nuevo pago.</div>`;
@@ -1987,6 +2074,7 @@
                     <button type="button" class="btn btn-primary" data-action="nuevo-gasto"><span class="material-symbols-outlined">add</span>Registrar gasto</button>
                 </div>
             </div>
+            <div id="gastosResumen" class="resumen-grid"></div>
             <div class="card">
                 <div class="toolbar mb-2">
                     <div class="filtros" id="gastosRangos">
@@ -1998,7 +2086,6 @@
                         <input type="date" id="gastosHasta" value="${esc(f.hasta)}" aria-label="Hasta" style="width:auto">
                     </div>
                 </div>
-                <div id="gastosTotales" class="chips mb-2"></div>
                 <div id="gastosLista">${skeleCargandoInline()}</div>
             </div>`;
         await cargarGastos();
@@ -2020,10 +2107,14 @@
             state.gastosLista = filas;
             if (Array.isArray(data.categorias) && data.categorias.length) state.gastosCategorias = data.categorias;
             const tot = data.totales || {};
-            const totalesCont = $('#gastosTotales');
-            if (totalesCont) {
-                totalesCont.innerHTML = `<span class="chip chip-vencido"><span class="material-symbols-outlined">receipt_long</span>Gastos: ${fmtDinero(tot.gastos)}</span>
-                    <span class="chip chip-neutral">${fmtNumero(tot.cantidad)} gasto(s)</span>`;
+            const anulados = filas.filter(g => Number(g.Anulado) === 1).length;
+            const resumenCont = $('#gastosResumen');
+            if (resumenCont) {
+                resumenCont.innerHTML = [
+                    miniStat('receipt_long', 'rojo', fmtDinero(tot.gastos), 'Gastos del periodo', `${fmtNumero(tot.cantidad)} gasto(s) activo(s)`),
+                    miniStat('list_alt', 'azul', fmtNumero(tot.cantidad), 'Gastos registrados', 'En el periodo seleccionado'),
+                    miniStat('block', 'ambar', fmtNumero(anulados), 'Gastos anulados', 'No restan de la ganancia')
+                ].join('');
             }
             if (!filas.length) {
                 cont2.innerHTML = `<div class="tabla-vacia"><span class="material-symbols-outlined">receipt_long</span><strong>Sin gastos en este periodo</strong>Registra un gasto o cambia los filtros de fecha.</div>`;

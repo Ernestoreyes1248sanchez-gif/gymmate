@@ -8,11 +8,12 @@
 
 ## Funcionalidades
 
-- **Inicio (dashboard):** conteo de socios (vigentes, por vencer, vencidos, inactivos), ingresos y gastos del mes, ganancia, asistencias del día, gráfica de 6 meses, aviso de recordatorios pendientes y campana de notificaciones.
+- **Menú organizado por áreas:** Principal (Inicio), Socios y membresías (Socios, Planes, Asistencia), Finanzas (Pagos, Gastos), Comunicación (Recordatorios) y Administración (Usuarios, Configuración). Cada rol ve solo las áreas y secciones que le corresponden.
+- **Inicio (dashboard) por bloques:** resumen de socios, movimiento del día, finanzas del mes, socios que requieren atención y gráfica de ingresos vs. gastos con los últimos pagos.
 - **Socios:** alta, edición, búsqueda y filtros por estado; ficha con datos, historial de pagos, asistencias y recordatorios; **baja lógica** (conserva el historial) y reactivación; botón para abrir WhatsApp del socio.
-- **Planes:** membresías con precio y duración en días (semanal, quincenal, mensual, etc.).
-- **Pagos:** registro de pagos con renovación automática de la membresía, pago inicial al dar de alta, anulación (solo administrador) y totales por rango de fechas.
-- **Gastos:** categorías (renta, servicios, planilla, mantenimiento, equipamiento, marketing, otros), anulación y totales.
+- **Planes:** membresías con precio y duración en días (semanal, quincenal, mensual, etc.), separadas en **planes activos** e **inactivos**.
+- **Pagos:** resumen del periodo, registro de pagos con renovación automática de la membresía, pago inicial al dar de alta, anulación (solo administrador) y totales por rango de fechas.
+- **Gastos:** resumen del periodo por categorías (renta, servicios, planilla, mantenimiento, equipamiento, marketing, otros), anulación y totales.
 - **Asistencia:** check-in de socios por fecha (impide duplicados el mismo día; bloquea a socios vencidos o inactivos).
 - **Recordatorios por WhatsApp:** detecta socios por vencer y vencidos, redacta el mensaje con plantillas y lo envía o lo deja pendiente para abrir WhatsApp manualmente. Incluye **resumen para el administrador**.
 - **Usuarios y roles:** tres roles con permisos diferenciados.
