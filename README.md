@@ -8,17 +8,19 @@
 
 ## Funcionalidades
 
-- **Menú organizado por áreas:** Principal (Inicio), Socios y membresías (Socios, Planes, Asistencia), Finanzas (Pagos, Gastos), Comunicación (Recordatorios) y Administración (Usuarios, Configuración). Cada rol ve solo las áreas y secciones que le corresponden.
+- **Sistema exclusivo del Administrador:** todas las cuentas tienen el rol `Administrador` y acceso completo; el servidor rechaza cualquier cuenta de otros roles (las bases anteriores se migran automáticamente al arrancar).
+- **Menú organizado por áreas:** Principal (Inicio), Socios y membresías (Socios, Planes, Asistencia), Finanzas (Pagos, Gastos, Análisis), Comunicación (Recordatorios) y Administración (Usuarios, Configuración).
 - **Inicio (dashboard) por bloques:** resumen de socios, movimiento del día, finanzas del mes, socios que requieren atención y gráfica de ingresos vs. gastos con los últimos pagos.
 - **Socios:** alta, edición, búsqueda y filtros por estado; ficha con datos, historial de pagos, asistencias y recordatorios; **baja lógica** (conserva el historial) y reactivación; botón para abrir WhatsApp del socio.
 - **Planes:** membresías con precio y duración en días (semanal, quincenal, mensual, etc.), separadas en **planes activos** e **inactivos**.
-- **Pagos:** resumen del periodo, registro de pagos con renovación automática de la membresía, pago inicial al dar de alta, anulación (solo administrador) y totales por rango de fechas.
+- **Pagos:** resumen del periodo, registro de pagos con renovación automática de la membresía, pago inicial al dar de alta, anulación y totales por rango de fechas.
 - **Gastos:** resumen del periodo por categorías (renta, servicios, planilla, mantenimiento, equipamiento, marketing, otros), anulación y totales.
+- **Análisis financiero:** ingresos, gastos, ganancia o pérdida y margen por año, comparativa de los últimos 12 meses y de todos los años, reparto de gastos por categoría y lista de movimientos filtrable con exportación a CSV (ver [Análisis financiero](#análisis-financiero)).
 - **Asistencia:** check-in de socios por fecha (impide duplicados el mismo día; bloquea a socios vencidos o inactivos).
 - **Recordatorios por WhatsApp:** detecta socios por vencer y vencidos, redacta el mensaje con plantillas y lo envía o lo deja pendiente para abrir WhatsApp manualmente. Incluye **resumen para el administrador**.
-- **Usuarios y roles:** tres roles con permisos diferenciados.
+- **Usuarios:** cuentas de administrador (alta, edición, activación/desactivación y baja) sin selector de rol.
 - **Configuración:** nombre del gimnasio, moneda, código de país, días de aviso, WhatsApp del administrador y plantillas de mensajes con vista previa.
-- **Apariencia personalizable:** tema claro, oscuro o automático, paletas de color (con color personalizado y contraste automático de letras), logo del gimnasio, imagen y opacidad del fondo del inicio de sesión, textos del login y opción para ocultar las cuentas demo. Todo con vista previa en vivo.
+- **Apariencia personalizable:** tema claro, oscuro o automático, paletas de color (con color personalizado y contraste automático de letras), logo del gimnasio, imagen y opacidad del fondo del inicio de sesión, textos del login y opción para ocultar la cuenta demo. Todo con vista previa en vivo.
 - **Aplicación de escritorio (Electron)** opcional, con la misma interfaz y el servidor embebido.
 
 ---
@@ -58,40 +60,37 @@ Abre **http://127.0.0.1:3000** en el navegador.
 
 La primera vez se crea automáticamente la base de datos local **`data/gymmate.db`** (SQLite) con la configuración por defecto. Si `GYMMATE_DEMO` no es `0`, también se siembran los datos de demostración.
 
-### Cuentas de demostración
+### Cuenta de demostración
 
-| Rol           | Usuario      | Contraseña       |
-| ------------- | ------------ | ---------------- |
-| Administrador | `admin`      | `admin123`       |
-| Recepcionista | `recepcion`  | `recepcion123`   |
-| Entrenador    | `entrenador` | `entrenador123`  |
+| Rol           | Usuario | Contraseña |
+| ------------- | ------- | ---------- |
+| Administrador | `admin` | `admin123` |
 
-Los socios, pagos y asistencias de ejemplo se generan relativos a la fecha del día en que se crea la base. **Cambia las contraseñas** antes de usar el sistema con datos reales (cada usuario puede cambiar la suya desde la interfaz; el administrador puede editar las demás en *Usuarios*).
+Los socios, pagos y asistencias de ejemplo se generan relativos a la fecha del día en que se crea la base. **Cambia la contraseña** antes de usar el sistema con datos reales (cada administrador puede cambiar la suya desde la interfaz y editar las demás en *Usuarios*). Las antiguas cuentas demo `recepcion` y `entrenador` ya no existen.
 
 ---
 
 ## Roles y permisos
 
-| Sección / acción                               | Administrador | Recepcionista | Entrenador |
-| ---------------------------------------------- | :-----------: | :-----------: | :--------: |
-| Inicio (dashboard)                             | ✔             | ✔             | ✔          |
-| Socios: ver listado y ficha                    | ✔             | ✔             | ✔          |
-| Socios: crear y editar                         | ✔             | ✔             | –          |
-| Socios: dar de baja / reactivar                | ✔ / ✔         | – / ✔         | –          |
-| Socios: enlace de WhatsApp                     | ✔             | ✔             | –          |
-| Planes: ver                                    | ✔             | ✔             | ✔          |
-| Planes: crear, editar, eliminar                | ✔             | –             | –          |
-| Pagos: ver y registrar                         | ✔             | ✔             | –          |
-| Pagos: anular                                  | ✔             | –             | –          |
-| Gastos (ver, registrar, anular)                | ✔             | –             | –          |
-| Asistencia: ver y registrar check-in           | ✔             | ✔             | ✔          |
-| Asistencia: eliminar un registro               | ✔             | ✔             | –          |
-| Recordatorios (generar, enviar, marcar)        | ✔             | ✔             | –          |
-| Usuarios y roles                               | ✔             | –             | –          |
-| Configuración: ver                             | ✔             | ✔             | ✔          |
-| Configuración: modificar                       | ✔             | –             | –          |
+GYMMATE es un sistema de uso exclusivo del **Administrador**. Existe un único rol (`Administrador`) con acceso completo a todas las secciones y acciones:
 
-Los permisos se validan en el servidor en cada ruta; la interfaz solo muestra las secciones permitidas para el rol.
+| Sección / acción | Administrador |
+| ---------------- | :-----------: |
+| Inicio (dashboard) | ✔ |
+| Socios: ver, crear, editar, baja lógica, reactivar y enlace de WhatsApp | ✔ |
+| Planes: ver, crear, editar y eliminar | ✔ |
+| Pagos: ver, registrar y anular | ✔ |
+| Gastos: ver, registrar y anular | ✔ |
+| Análisis financiero: ver y exportar CSV | ✔ |
+| Asistencia: ver, registrar check-in y eliminar | ✔ |
+| Recordatorios: generar, enviar y marcar | ✔ |
+| Usuarios: cuentas de administrador | ✔ |
+| Configuración y apariencia | ✔ |
+
+- El inicio de sesión y el middleware de autenticación rechazan con `403` cualquier cuenta que no tenga el rol `Administrador` (aunque se haya creado a mano en una base anterior).
+- `GET /api/roles` devuelve solo el rol `Administrador` y `POST`/`PUT /api/usuarios` fuerzan ese rol aunque se envíe otro `IdRol`.
+- Al arrancar, `src/db.js` elimina los roles distintos de `Administrador` y las cuentas que los usaban; el historial de pagos, gastos y asistencias se conserva (su `IdUsuario` queda en `NULL`).
+- En la interfaz, *Usuarios* solo gestiona cuentas de administrador y el modal no muestra selector de rol.
 
 ---
 
@@ -167,14 +166,14 @@ Los ajustes del gimnasio (nombre, moneda, código de país, días de aviso, What
 
 ## Apariencia y personalización
 
-Solo el **Administrador** puede cambiar la apariencia desde *Configuración → Apariencia del sistema*; los demás roles ven la sección en modo lectura. Los cambios se aplican a todo el sistema (panel y pantalla de inicio de sesión) y se guardan en la tabla `Configuracion`:
+Solo el **Administrador** puede cambiar la apariencia desde *Configuración → Apariencia del sistema*. Los cambios se aplican a todo el sistema (panel y pantalla de inicio de sesión) y se guardan en la tabla `Configuracion`:
 
 - **Tema:** claro, oscuro o automático (sigue la preferencia del dispositivo).
 - **Color principal:** 8 paletas predefinidas (verde, azul, morado, rojo, naranja, turquesa, rosa y grafito) o un color personalizado. El color del texto de botones e insignias se elige automáticamente para mantener el contraste.
 - **Logo del gimnasio:** se sube desde el equipo (PNG, JPG o WebP), se ajusta en el navegador a 256 px (máx. 240 KB) y se usa en el login, la barra superior y el ícono de la pestaña. Se puede quitar en cualquier momento.
 - **Fondo del inicio de sesión:** imagen propia o la imagen por defecto, con control de opacidad (0–100 %). La imagen se optimiza en el navegador a 1600 px (máx. 550 KB) o se puede dejar sin imagen.
 - **Textos del inicio de sesión:** etiqueta, título, subtítulo, título y texto del formulario. El nombre del gimnasio se toma de *Datos del gimnasio*.
-- **Cuentas demo:** casilla para ocultar las credenciales de demostración en el login.
+- **Cuentas demo:** casilla para ocultar la cuenta de demostración en el login.
 - **Restaurar apariencia:** devuelve tema, color, logo, fondo, textos y cuentas demo a sus valores por defecto.
 
 La apariencia se sirve antes de iniciar sesión mediante el endpoint público `GET /api/apariencia` (solo devuelve las 12 claves visuales, sin datos sensibles) y se cachea en `localStorage` para pintar la interfaz sin parpadeos.
@@ -202,10 +201,10 @@ La apariencia se sirve antes de iniciar sesión mediante el endpoint público `G
 npm test
 ```
 
-Se ejecutan **30 pruebas** con `node --test`:
+Se ejecutan **31 pruebas** con `node --test`:
 
 - `tests/utils.test.js`: utilidades puras (formatos de número, fechas, teléfonos, plantillas, cálculo de renovación, CSV, etc.).
-- `tests/api.test.js`: integración real contra el servidor Express con una base SQLite temporal (login, roles, dashboard, socios, planes, pagos, gastos, asistencias, recordatorios, usuarios, configuración, apariencia y contraseña, y SPA).
+- `tests/api.test.js`: integración real contra el servidor Express con una base SQLite temporal (login solo Administrador, migración de roles, roles, dashboard, socios, planes, pagos, gastos, asistencias, recordatorios, usuarios, configuración, apariencia y contraseña, y SPA).
 
 Las pruebas no tocan la base real: usan un archivo temporal que se elimina al terminar.
 
@@ -239,7 +238,7 @@ La capa Electron (`main.js` / `preload.js`) aplica medidas de seguridad: aislami
 ## Seguridad
 
 - Contraseñas almacenadas con **bcrypt**.
-- Sesiones con **JWT** (expiración configurable) y autorización por rol en el servidor.
+- Sesiones con **JWT** (expiración configurable) y autorización en el servidor: solo cuentas con rol `Administrador`.
 - Límite de intentos en el inicio de sesión (40 intentos cada 15 minutos por IP).
 - Cabeceras de seguridad: **CSP** (`script-src 'self'`, sin scripts inline), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` y `Permissions-Policy`.
 - Consultas SQL parametrizadas y validación de entradas.

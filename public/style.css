@@ -367,7 +367,7 @@ input:disabled, select:disabled, textarea:disabled { background: var(--gris-100)
 }
 .login-demo-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--gris-500); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
 .login-demo-title .material-symbols-outlined { font-size: 16px; }
-.login-demo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.login-demo-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .demo-cred {
     border: 1px solid var(--gris-200);
     background: var(--gris-50);

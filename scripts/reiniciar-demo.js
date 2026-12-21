@@ -43,8 +43,6 @@ function main() {
         console.log('');
         console.log('Cuentas de demostracion:');
         console.log('  Administrador: admin / admin123');
-        console.log('  Recepcionista: recepcion / recepcion123');
-        console.log('  Entrenador:    entrenador / entrenador123');
     } finally {
         try { db.close(); } catch (e) { /* ya cerrada */ }
     }

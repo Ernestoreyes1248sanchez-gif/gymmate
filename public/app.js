@@ -11,15 +11,16 @@
     const esc = U.escHTML;
 
     // ---------------- Constantes ----------------
-    const ROLES_TODAS = ['Administrador', 'Recepcionista', 'Entrenador'];
-    const ROLES_STAFF = ['Administrador', 'Recepcionista'];
+    // El sistema es solo para el Administrador: todas las vistas le pertenecen.
+    const ROLES_TODAS = ['Administrador'];
+    const ROLES_STAFF = ROLES_TODAS;
 
     const NAV = [
         { id: 'inicio', label: 'Inicio', icon: 'dashboard', grupo: 'Principal', roles: ROLES_TODAS, desc: 'Resumen general del gimnasio' },
         { id: 'socios', label: 'Socios', icon: 'group', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Altas, fichas y vencimientos' },
         { id: 'planes', label: 'Planes', icon: 'workspace_premium', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Membresías, precios y duración' },
         { id: 'asistencia', label: 'Asistencia', icon: 'how_to_reg', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Check-in diario de socios' },
-        { id: 'pagos', label: 'Pagos', icon: 'payments', grupo: 'Finanzas', roles: ROLES_STAFF, desc: 'Ingresos y renovaciones' },
+        { id: 'pagos', label: 'Pagos', icon: 'payments', grupo: 'Finanzas', roles: ROLES_TODAS, desc: 'Ingresos y renovaciones' },
         { id: 'gastos', label: 'Gastos', icon: 'receipt_long', grupo: 'Finanzas', roles: ['Administrador'], desc: 'Salidas de dinero y ganancia' },
         { id: 'recordatorios', label: 'Recordatorios', icon: 'notifications_active', grupo: 'Comunicación', roles: ROLES_STAFF, desc: 'Avisos de vencimiento por WhatsApp' },
         { id: 'usuarios', label: 'Usuarios', icon: 'manage_accounts', grupo: 'Administración', roles: ['Administrador'], desc: 'Cuentas, roles y accesos' },
@@ -144,7 +145,7 @@
     }
     function chipEstadoSocio(s) { return chipEstado(s.ClaveEstado, s.EstadoMembresia); }
     function esAdmin() { return !!state.usuario && state.usuario.rol === 'Administrador'; }
-    function esStaff() { return !!state.usuario && ROLES_STAFF.includes(state.usuario.rol); }
+    function esStaff() { return esAdmin(); }
     function rolPuede(roles) { return !!state.usuario && roles.includes(state.usuario.rol); }
     function skeleCargandoInline(texto = 'Cargando...') {
         return `<div class="cargando"><span class="spinner"></span><span>${esc(texto)}</span></div>`;
@@ -2855,11 +2856,10 @@
         const filas = usuarios.map(u => {
             const esYo = Number(u.Id) === Number(yo);
             const activo = String(u.Estado).toLowerCase() === 'activo';
-            const claseRol = u.Rol === 'Administrador' ? 'chip-info' : (u.Rol === 'Recepcionista' ? 'chip-vigente' : 'chip-neutral');
             return `<tr>
                 <td><div class="celda-principal">${avatarHTML(u.NombreCompleto)}<div><strong>${esc(u.NombreCompleto)}${esYo ? ' <span class="muted" style="font-weight:500">(tú)</span>' : ''}</strong><small>${esc(u.Email || 'Sin correo')}</small></div></div></td>
                 <td class="mono">${esc(u.Usuario)}</td>
-                <td><span class="chip ${claseRol}">${esc(u.Rol)}</span></td>
+                <td><span class="chip chip-info">${esc(u.Rol || 'Administrador')}</span></td>
                 <td>${activo ? '<span class="chip chip-activo">Activo</span>' : '<span class="chip chip-inactivo">Inactivo</span>'}</td>
                 <td class="nowrap"><small class="muted">${u.UltimoAcceso ? esc(fmtFechaHora(u.UltimoAcceso)) : 'Nunca'}</small></td>
                 <td class="col-acciones"><div class="acciones">
@@ -2870,9 +2870,9 @@
         }).join('');
         $('#viewRoot').innerHTML = `
             <div class="page-head">
-                <div><h1>Usuarios</h1><p>Cuentas con acceso a GYMMATE y el rol de cada una.</p></div>
+                <div><h1>Usuarios</h1><p>Cuentas de administrador con acceso completo a GYMMATE.</p></div>
                 <div class="page-actions">
-                    <button type="button" class="btn btn-primary" data-action="nuevo-usuario"><span class="material-symbols-outlined">person_add</span>Nuevo usuario</button>
+                    <button type="button" class="btn btn-primary" data-action="nuevo-usuario"><span class="material-symbols-outlined">person_add</span>Nuevo administrador</button>
                 </div>
             </div>
             ${usuarios.length
@@ -2885,11 +2885,7 @@
 
     async function modalUsuario(id) {
         try {
-            const [rr, ru] = await Promise.all([
-                api('/api/roles'),
-                id ? api('/api/usuarios') : Promise.resolve(null)
-            ]);
-            const roles = rr.data || [];
+            const ru = id ? await api('/api/usuarios') : null;
             let usuario = null;
             if (id) {
                 usuario = (ru.data || []).find(u => Number(u.Id) === Number(id)) || null;
@@ -2897,11 +2893,9 @@
             }
             const esNuevo = !usuario;
             const u = usuario || {};
-            const rolActual = esNuevo ? 'Recepcionista' : u.Rol;
-            const opcionesRoles = roles.map(r => `<option value="${Number(r.Id)}" ${r.Nombre === rolActual ? 'selected' : ''}>${esc(r.Nombre)}</option>`).join('');
             const estado = esNuevo ? 'Activo' : u.Estado;
             abrirModal({
-                titulo: esNuevo ? 'Nuevo usuario' : 'Editar usuario',
+                titulo: esNuevo ? 'Nuevo administrador' : 'Editar administrador',
                 html: `<form id="usuarioForm" novalidate>
                     <input type="hidden" id="usuarioId" value="${esNuevo ? '' : Number(u.Id)}">
                     <div class="field">
@@ -2911,7 +2905,7 @@
                     <div class="field-row">
                         <div class="field">
                             <label for="usuarioUsuario">Usuario de acceso *</label>
-                            <input id="usuarioUsuario" type="text" maxlength="50" value="${esc(u.Usuario || '')}" ${esNuevo ? 'required autocomplete="off" placeholder="Ej. recepcion"' : 'disabled'} pattern="[A-Za-z0-9._-]{3,50}">
+                            <input id="usuarioUsuario" type="text" maxlength="50" value="${esc(u.Usuario || '')}" ${esNuevo ? 'required autocomplete="off" placeholder="Ej. administrador"' : 'disabled'} pattern="[A-Za-z0-9._-]{3,50}">
                             <small>${esNuevo ? 'De 3 a 50 caracteres: letras, números, punto, guion o guion bajo. Sin espacios.' : 'El nombre de usuario no se puede cambiar.'}</small>
                         </div>
                         <div class="field">
@@ -2921,8 +2915,8 @@
                     </div>
                     <div class="field-row">
                         <div class="field">
-                            <label for="usuarioRol">Rol *</label>
-                            <select id="usuarioRol">${opcionesRoles}</select>
+                            <label>Rol</label>
+                            <div class="form-info">Administrador · acceso completo al sistema</div>
                         </div>
                         <div class="field">
                             <label for="usuarioEstado">Estado</label>
@@ -2935,12 +2929,12 @@
                     <div class="field">
                         <label for="usuarioContrasena">${esNuevo ? 'Contraseña *' : 'Restablecer contraseña (opcional)'}</label>
                         <input id="usuarioContrasena" type="password" minlength="6" autocomplete="new-password" placeholder="${esNuevo ? 'Mínimo 6 caracteres' : 'Dejar vacío para no cambiarla'}">
-                        <small>Roles: Administrador (todo), Recepcionista (socios, pagos, recordatorios y asistencia) y Entrenador (consulta y check-in).</small>
+                        <small>GYMMATE es un sistema de uso exclusivo del Administrador. Todas las cuentas tienen acceso completo.</small>
                     </div>
                     <div id="usuarioError" class="form-error hidden"></div>
                     <div class="modal-actions">
                         <button type="button" class="btn btn-outline" data-action="modal-close">Cancelar</button>
-                        <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined">save</span>${esNuevo ? 'Crear usuario' : 'Guardar cambios'}</button>
+                        <button type="submit" class="btn btn-primary"><span class="material-symbols-outlined">save</span>${esNuevo ? 'Crear administrador' : 'Guardar cambios'}</button>
                     </div>
                 </form>`
             });
@@ -2957,18 +2951,16 @@
         const nombre = $('#usuarioNombre').value.trim();
         const usuario = $('#usuarioUsuario').value.trim().toLowerCase();
         const email = $('#usuarioEmail').value.trim();
-        const idRol = Number($('#usuarioRol').value) || 0;
         const estado = $('#usuarioEstado').value;
         const contrasena = $('#usuarioContrasena').value;
 
         if (!nombre) return fallo('El nombre completo es obligatorio.');
         if (!id && !/^[a-z0-9._-]{3,50}$/.test(usuario)) return fallo('El usuario debe tener de 3 a 50 caracteres (letras, números, punto, guion o guion bajo), sin espacios.');
         if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fallo('El correo electrónico no es válido.');
-        if (!idRol) return fallo('Selecciona un rol.');
         if (!id && contrasena.length < 6) return fallo('La contraseña debe tener al menos 6 caracteres.');
         if (id && contrasena && contrasena.length < 6) return fallo('La nueva contraseña debe tener al menos 6 caracteres.');
 
-        const payload = { NombreCompleto: nombre, Email: email, IdRol: idRol, Estado: estado };
+        const payload = { NombreCompleto: nombre, Email: email, Estado: estado };
         if (!id) {
             payload.Usuario = usuario;
             payload.Contrasena = contrasena;
@@ -3401,7 +3393,7 @@
                             <div class="field">
                                 <label class="check-row" for="cfgMostrarDemo">
                                     <input type="checkbox" id="cfgMostrarDemo" ${c.MostrarDemo === '0' ? '' : 'checked'}>
-                                    <span>Mostrar cuentas de demostración en el inicio de sesión<small>Desactívalo en producción para ocultar las credenciales de prueba (admin, recepción y entrenador).</small></span>
+                                    <span>Mostrar cuenta de demostración en el inicio de sesión<small>Desactívalo en producción para ocultar las credenciales de prueba (admin / admin123).</small></span>
                                 </label>
                             </div>
                         </div>

@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 
 // Entorno de pruebas: secreto JWT fijo y sin WhatsApp Cloud API (modo manual).
 process.env.JWT_SECRET = 'clave-de-pruebas-gymmate-2026-solo-tests';
@@ -78,7 +80,7 @@ test('API GYMMATE', async (t) => {
     });
 
     // ------------------------------------------------------------
-    await t.test('login: credenciales invalidas y validas por rol', async () => {
+    await t.test('login: solo Administrador, credenciales invalidas y cuentas de otros roles rechazadas', async () => {
         assert.equal((await login('admin', 'mala')).status, 401);
         assert.equal((await login('', '')).status, 400);
         assert.equal((await login('noexiste', 'x123456')).status, 401);
@@ -89,19 +91,46 @@ test('API GYMMATE', async (t) => {
         assert.equal(typeof admin.data.token, 'string');
         ctx.tokens.admin = admin.data.token;
 
-        const rec = await login('recepcion', 'recepcion123');
-        assert.equal(rec.status, 200);
-        assert.equal(rec.data.rol, 'Recepcionista');
-        ctx.tokens.recepcion = rec.data.token;
+        // Las cuentas demo de Recepcionista/Entrenador ya no existen en el sistema.
+        assert.equal((await login('recepcion', 'recepcion123')).status, 401);
+        assert.equal((await login('entrenador', 'entrenador123')).status, 401);
 
-        const ent = await login('entrenador', 'entrenador123');
-        assert.equal(ent.status, 200);
-        assert.equal(ent.data.rol, 'Entrenador');
-        ctx.tokens.entrenador = ent.data.token;
+        // Defensa adicional: una cuenta legada de otro rol no puede entrar ni usar su token.
+        const rolLegacy = Number(db.prepare("INSERT INTO Roles (Nombre) VALUES ('Recepcionista')").run().lastInsertRowid);
+        const idLegacy = Number(db.prepare(
+            "INSERT INTO Usuarios (NombreCompleto, Usuario, Email, Contrasena, IdRol, Estado) VALUES ('Cuenta Legada', 'legacy', NULL, ?, ?, 'Activo')"
+        ).run(bcrypt.hashSync('legacy123', 4), rolLegacy).lastInsertRowid);
+        const loginLegacy = await login('legacy', 'legacy123');
+        assert.equal(loginLegacy.status, 403);
+        assert.match(loginLegacy.data.message, /Administrador/);
+        const tokenLegacy = jwt.sign({ sub: idLegacy }, process.env.JWT_SECRET, { expiresIn: '1h' });
+        assert.equal((await pedir('GET', '/api/auth/me', { token: tokenLegacy })).status, 403);
+        db.prepare('DELETE FROM Usuarios WHERE Id = ?').run(idLegacy);
+        db.prepare('DELETE FROM Roles WHERE Id = ?').run(rolLegacy);
 
         const me = await pedir('GET', '/api/auth/me', { token: ctx.tokens.admin });
         assert.equal(me.status, 200);
         assert.equal(me.data.rol, 'Administrador');
+    });
+
+    await t.test('migracion: al iniciar se limpian roles y cuentas distintos de Administrador', () => {
+        const rutaVieja = path.join(dir, 'legacy.db');
+        let vieja = abrirBaseDeDatos({ ruta: rutaVieja, demo: false, silencioso: true });
+        const rolRec = Number(vieja.prepare("INSERT INTO Roles (Nombre) VALUES ('Recepcionista')").run().lastInsertRowid);
+        vieja.prepare(
+            "INSERT INTO Usuarios (NombreCompleto, Usuario, Email, Contrasena, IdRol, Estado) VALUES ('Recep Legada', 'recep_legacy', NULL, ?, ?, 'Activo')"
+        ).run(bcrypt.hashSync('legacy123', 4), rolRec);
+        vieja.close();
+
+        vieja = abrirBaseDeDatos({ ruta: rutaVieja, demo: false, silencioso: true });
+        try {
+            const roles = vieja.prepare('SELECT Nombre FROM Roles').all().map(r => r.Nombre);
+            assert.deepEqual(roles, ['Administrador']);
+            const usuarios = vieja.prepare('SELECT Usuario FROM Usuarios').all().map(u => u.Usuario);
+            assert.deepEqual(usuarios, ['admin']);
+        } finally {
+            vieja.close();
+        }
     });
 
     await t.test('rutas protegidas rechazan peticiones sin token o con token invalido', async () => {
@@ -128,34 +157,29 @@ test('API GYMMATE', async (t) => {
         assert.ok(Array.isArray(d.serie) && d.serie.length >= 1);
         assert.equal(typeof d.finanzas.ingresosMes, 'number');
         assert.equal(typeof d.finanzas.gastosMes, 'number');
-        // El entrenador tambien puede ver el inicio.
-        assert.equal((await pedir('GET', '/api/dashboard', { token: ctx.tokens.entrenador })).status, 200);
     });
 
     // ------------------------------------------------------------
-    await t.test('roles: permisos por seccion', async () => {
-        assert.equal((await pedir('GET', '/api/usuarios', { token: ctx.tokens.recepcion })).status, 403);
-        assert.equal((await pedir('GET', '/api/usuarios', { token: ctx.tokens.entrenador })).status, 403);
-        assert.equal((await pedir('GET', '/api/gastos', { token: ctx.tokens.recepcion })).status, 403);
-        assert.equal((await pedir('GET', '/api/pagos', { token: ctx.tokens.entrenador })).status, 403);
-        assert.equal((await pedir('GET', '/api/recordatorios', { token: ctx.tokens.entrenador })).status, 403);
-        assert.equal((await pedir('GET', '/api/roles', { token: ctx.tokens.recepcion })).status, 403);
+    await t.test('roles: rol unico Administrador con acceso a todas las secciones', async () => {
+        const roles = await pedir('GET', '/api/roles', { token: ctx.tokens.admin });
+        assert.equal(roles.status, 200);
+        assert.equal(roles.data.data.length, 1);
+        assert.equal(roles.data.data[0].Nombre, 'Administrador');
 
-        assert.equal((await pedir('GET', '/api/pagos', { token: ctx.tokens.recepcion })).status, 200);
-        assert.equal((await pedir('GET', '/api/socios', { token: ctx.tokens.entrenador })).status, 200);
-        assert.equal((await pedir('GET', '/api/planes', { token: ctx.tokens.entrenador })).status, 200);
-        assert.equal((await pedir('GET', '/api/asistencias', { token: ctx.tokens.entrenador })).status, 200);
-        assert.equal((await pedir('GET', '/api/configuracion', { token: ctx.tokens.entrenador })).status, 200);
-        assert.equal((await pedir('GET', '/api/gastos', { token: ctx.tokens.admin })).status, 200);
+        for (const ruta of ['/api/usuarios', '/api/pagos', '/api/gastos', '/api/recordatorios',
+            '/api/socios', '/api/planes', '/api/asistencias', '/api/configuracion', '/api/dashboard']) {
+            assert.equal((await pedir('GET', ruta, { token: ctx.tokens.admin })).status, 200, ruta);
+        }
 
         const usuarios = await pedir('GET', '/api/usuarios', { token: ctx.tokens.admin });
         assert.equal(usuarios.status, 200);
-        assert.equal(usuarios.data.data.length, 3);
+        assert.equal(usuarios.data.data.length, 1);
+        assert.equal(usuarios.data.data[0].Rol, 'Administrador');
     });
 
     // ------------------------------------------------------------
     await t.test('socios: listado, filtros, busqueda y ficha', async () => {
-        const todos = await pedir('GET', '/api/socios?estado=todos', { token: ctx.tokens.recepcion });
+        const todos = await pedir('GET', '/api/socios?estado=todos', { token: ctx.tokens.admin });
         assert.equal(todos.status, 200);
         assert.equal(todos.data.data.length, 8);
         assert.equal(todos.data.conteo.total, 8);
@@ -182,7 +206,7 @@ test('API GYMMATE', async (t) => {
         assert.equal(busqueda2.data.data.length, 1);
         assert.equal(busqueda2.data.data[0].Nombre, 'María José Hernández');
 
-        const ficha = await pedir('GET', '/api/socios/' + ctx.socios.ana.Id, { token: ctx.tokens.entrenador });
+        const ficha = await pedir('GET', '/api/socios/' + ctx.socios.ana.Id, { token: ctx.tokens.admin });
         assert.equal(ficha.status, 200);
         assert.ok(Array.isArray(ficha.data.data.pagos) && ficha.data.data.pagos.length >= 1);
         assert.ok(Array.isArray(ficha.data.data.asistencias));
@@ -195,24 +219,17 @@ test('API GYMMATE', async (t) => {
         assert.ok(mensual);
         assert.equal(ctx.planes.lista.length, 5);
 
-        // Entrenador no puede crear socios; recepcion si.
-        const creadoEnt = await pedir('POST', '/api/socios', {
-            token: ctx.tokens.entrenador,
-            body: { Nombre: 'No Permitido', Telefono: '7000-0000' }
-        });
-        assert.equal(creadoEnt.status, 403);
-
         const correoMalo = await pedir('POST', '/api/socios', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { Nombre: 'Correo Malo', Email: 'no-es-correo' }
         });
         assert.equal(correoMalo.status, 400);
 
-        const sinNombre = await pedir('POST', '/api/socios', { token: ctx.tokens.recepcion, body: { Telefono: '7000-0000' } });
+        const sinNombre = await pedir('POST', '/api/socios', { token: ctx.tokens.admin, body: { Telefono: '7000-0000' } });
         assert.equal(sinNombre.status, 400);
 
         const creado = await pedir('POST', '/api/socios', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: {
                 Nombre: 'Socio Prueba',
                 Telefono: '7000-1111',
@@ -232,7 +249,7 @@ test('API GYMMATE', async (t) => {
         assert.equal(nuevo.ClaveEstado, 'activo');
         assert.equal(nuevo.DiasRestantes, 30);
 
-        const ficha = await pedir('GET', '/api/socios/' + nuevo.Id, { token: ctx.tokens.recepcion });
+        const ficha = await pedir('GET', '/api/socios/' + nuevo.Id, { token: ctx.tokens.admin });
         assert.equal(ficha.status, 200);
         assert.equal(ficha.data.data.pagos.length, 1);
         assert.equal(ficha.data.data.pagos[0].Concepto, 'Membresía');
@@ -241,7 +258,7 @@ test('API GYMMATE', async (t) => {
 
         // Edicion
         const editado = await pedir('PUT', '/api/socios/' + nuevo.Id, {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { Nombre: 'Socio Prueba Editado', Telefono: '7000-2222', Notas: 'Nota de prueba' }
         });
         assert.equal(editado.status, 200);
@@ -249,8 +266,7 @@ test('API GYMMATE', async (t) => {
         assert.equal(editado.data.data.Telefono, '7000-2222');
         assert.equal(editado.data.data.FechaVencimiento, nuevo.FechaVencimiento);
 
-        // Baja: recepcion no puede, administrador si (baja logica)
-        assert.equal((await pedir('DELETE', '/api/socios/' + nuevo.Id, { token: ctx.tokens.recepcion })).status, 403);
+        // Baja logica
         const baja = await pedir('DELETE', '/api/socios/' + nuevo.Id, { token: ctx.tokens.admin });
         assert.equal(baja.status, 200);
 
@@ -260,15 +276,14 @@ test('API GYMMATE', async (t) => {
         assert.equal(trasBaja.data.data.pagos.length, 1, 'el historial de pagos se conserva');
 
         // Reactivar
-        const reactivado = await pedir('POST', '/api/socios/' + nuevo.Id + '/reactivar', { token: ctx.tokens.recepcion });
+        const reactivado = await pedir('POST', '/api/socios/' + nuevo.Id + '/reactivar', { token: ctx.tokens.admin });
         assert.equal(reactivado.status, 200);
         assert.equal(reactivado.data.data.Activo, 1);
 
         // Enlace de WhatsApp
-        const enlace = await pedir('GET', '/api/socios/' + nuevo.Id + '/enlace-whatsapp', { token: ctx.tokens.recepcion });
+        const enlace = await pedir('GET', '/api/socios/' + nuevo.Id + '/enlace-whatsapp', { token: ctx.tokens.admin });
         assert.equal(enlace.status, 200);
         assert.match(enlace.data.url, /^https:\/\/wa\.me\/50370002222\?text=/);
-        assert.equal((await pedir('GET', '/api/socios/' + nuevo.Id + '/enlace-whatsapp', { token: ctx.tokens.entrenador })).status, 403);
     });
 
     // ------------------------------------------------------------
@@ -277,8 +292,6 @@ test('API GYMMATE', async (t) => {
         const mensual = planes.data.data.find(p => p.Nombre === 'Mensual');
         assert.equal(mensual.Precio, 25);
         assert.equal(mensual.DuracionDias, 30);
-
-        assert.equal((await pedir('POST', '/api/planes', { token: ctx.tokens.recepcion, body: { Nombre: 'X', Precio: 1, DuracionDias: 1 } })).status, 403);
 
         const creado = await pedir('POST', '/api/planes', {
             token: ctx.tokens.admin,
@@ -319,26 +332,19 @@ test('API GYMMATE', async (t) => {
         const enUso = await pedir('DELETE', '/api/planes/' + mensual.Id, { token: ctx.tokens.admin });
         assert.equal(enUso.status, 400);
 
-        assert.equal((await pedir('DELETE', '/api/planes/' + plan.Id, { token: ctx.tokens.recepcion })).status, 403);
         const eliminado = await pedir('DELETE', '/api/planes/' + plan.Id, { token: ctx.tokens.admin });
         assert.equal(eliminado.status, 200);
     });
 
     // ------------------------------------------------------------
-    await t.test('pagos: renovacion suma dias si esta vigente y anulacion solo admin', async () => {
-        const planes = await pedir('GET', '/api/planes', { token: ctx.tokens.recepcion });
+    await t.test('pagos: renovacion suma dias si esta vigente y anulacion', async () => {
+        const planes = await pedir('GET', '/api/planes', { token: ctx.tokens.admin });
         const mensual = planes.data.data.find(p => p.Nombre === 'Mensual');
         ctx.planes.mensual = mensual;
 
-        // Entrenador no registra pagos.
-        assert.equal((await pedir('POST', '/api/pagos', {
-            token: ctx.tokens.entrenador,
-            body: { IdSocio: ctx.socios.ana.Id, IdPlan: mensual.Id, Monto: 25, Renovar: true }
-        })).status, 403);
-
         // Carlos esta vencido (ayer): renueva desde hoy -> +30 dias desde hoy.
         const renovado = await pedir('POST', '/api/pagos', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.carlos.Id, IdPlan: mensual.Id, Monto: 25, Metodo: 'Efectivo', FechaPago: hoy, Renovar: true }
         });
         assert.equal(renovado.status, 201);
@@ -349,7 +355,7 @@ test('API GYMMATE', async (t) => {
         // Si la membresia sigue vigente, los dias se suman al vencimiento actual.
         const vigente = ctx.socios.maria; // vence en +14 dias
         const renovadoVigente = await pedir('POST', '/api/pagos', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: vigente.Id, IdPlan: mensual.Id, Monto: 25, FechaPago: hoy, Renovar: true }
         });
         assert.equal(renovadoVigente.status, 201);
@@ -358,7 +364,7 @@ test('API GYMMATE', async (t) => {
 
         // Venta que no renueva membresia (producto)
         const producto = await pedir('POST', '/api/pagos', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.maria.Id, Concepto: 'Producto', Monto: 7.5, Metodo: 'Efectivo', FechaPago: hoy, Renovar: false, Notas: 'Botella' }
         });
         assert.equal(producto.status, 201);
@@ -366,29 +372,23 @@ test('API GYMMATE', async (t) => {
         assert.equal(producto.data.data.pago.Concepto, 'Producto');
 
         // Listado con totales
-        const lista = await pedir('GET', '/api/pagos?desde=' + hoy + '&hasta=' + hoy, { token: ctx.tokens.recepcion });
+        const lista = await pedir('GET', '/api/pagos?desde=' + hoy + '&hasta=' + hoy, { token: ctx.tokens.admin });
         assert.equal(lista.status, 200);
         assert.ok(lista.data.totales.ingresos >= 57.5);
         ctx.pagos.producto = producto.data.data.pago;
 
-        // Anular: recepcion 403, admin 200, repetir 400
-        assert.equal((await pedir('POST', '/api/pagos/' + producto.data.data.pago.Id + '/anular', { token: ctx.tokens.recepcion })).status, 403);
+        // Anular y repetir
         const anulado = await pedir('POST', '/api/pagos/' + producto.data.data.pago.Id + '/anular', { token: ctx.tokens.admin });
         assert.equal(anulado.status, 200);
         assert.equal((await pedir('POST', '/api/pagos/' + producto.data.data.pago.Id + '/anular', { token: ctx.tokens.admin })).status, 400);
 
-        const lista2 = await pedir('GET', '/api/pagos?desde=' + hoy + '&hasta=' + hoy, { token: ctx.tokens.recepcion });
+        const lista2 = await pedir('GET', '/api/pagos?desde=' + hoy + '&hasta=' + hoy, { token: ctx.tokens.admin });
         assert.ok(lista2.data.totales.ingresos <= lista.data.totales.ingresos - 7.5 + 0.001);
         assert.ok(lista2.data.totales.anulados >= 1);
     });
 
     // ------------------------------------------------------------
-    await t.test('gastos: solo el administrador registra y anula', async () => {
-        assert.equal((await pedir('POST', '/api/gastos', {
-            token: ctx.tokens.recepcion,
-            body: { Descripcion: 'No permitido', Monto: 10 }
-        })).status, 403);
-
+    await t.test('gastos: registro, validaciones y anulacion', async () => {
         const creado = await pedir('POST', '/api/gastos', {
             token: ctx.tokens.admin,
             body: { Descripcion: 'Gasto de prueba', Categoria: 'Servicios', Monto: 10.5, Fecha: hoy, Notas: 'Recibo 001' }
@@ -406,7 +406,6 @@ test('API GYMMATE', async (t) => {
         assert.ok(Array.isArray(lista.data.categorias) && lista.data.categorias.includes('Renta'));
         assert.ok(lista.data.data.some(g => g.Id === gasto.Id));
 
-        assert.equal((await pedir('POST', '/api/gastos/' + gasto.Id + '/anular', { token: ctx.tokens.recepcion })).status, 403);
         assert.equal((await pedir('POST', '/api/gastos/' + gasto.Id + '/anular', { token: ctx.tokens.admin })).status, 200);
         assert.equal((await pedir('POST', '/api/gastos/' + gasto.Id + '/anular', { token: ctx.tokens.admin })).status, 400);
 
@@ -416,9 +415,8 @@ test('API GYMMATE', async (t) => {
 
     // ------------------------------------------------------------
     await t.test('asistencia: check-in, duplicados, vencidos, inactivos y eliminacion', async () => {
-        // Entrenador puede registrar check-in de un socio activo.
         const ok = await pedir('POST', '/api/asistencias', {
-            token: ctx.tokens.entrenador,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.ana.Id, Fecha: hoy }
         });
         assert.equal(ok.status, 201);
@@ -427,14 +425,14 @@ test('API GYMMATE', async (t) => {
 
         // Duplicado el mismo dia
         const dup = await pedir('POST', '/api/asistencias', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.ana.Id, Fecha: hoy }
         });
         assert.equal(dup.status, 409);
 
         // Vencido no puede ingresar
         const vencido = await pedir('POST', '/api/asistencias', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.luis.Id, Fecha: hoy }
         });
         assert.equal(vencido.status, 400);
@@ -442,29 +440,28 @@ test('API GYMMATE', async (t) => {
 
         // Inactivo no puede ingresar
         const inactivo = await pedir('POST', '/api/asistencias', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.roberto.Id, Fecha: hoy }
         });
         assert.equal(inactivo.status, 400);
 
         // Fecha futura
         const futuro = await pedir('POST', '/api/asistencias', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.maria.Id, Fecha: U.sumarDias(hoy, 1) }
         });
         assert.equal(futuro.status, 400);
 
-        const lista = await pedir('GET', '/api/asistencias?fecha=' + hoy, { token: ctx.tokens.entrenador });
+        const lista = await pedir('GET', '/api/asistencias?fecha=' + hoy, { token: ctx.tokens.admin });
         assert.equal(lista.status, 200);
         assert.ok(lista.data.data.some(a => a.IdSocio === ctx.socios.ana.Id && a.Fecha === hoy));
 
-        // Eliminar: entrenador 403, recepcion 200
-        assert.equal((await pedir('DELETE', '/api/asistencias/' + ctx.asistencia.Id, { token: ctx.tokens.entrenador })).status, 403);
-        assert.equal((await pedir('DELETE', '/api/asistencias/' + ctx.asistencia.Id, { token: ctx.tokens.recepcion })).status, 200);
+        // Eliminar y volver a registrar
+        assert.equal((await pedir('DELETE', '/api/asistencias/' + ctx.asistencia.Id, { token: ctx.tokens.admin })).status, 200);
 
         // Tras eliminarla se puede volver a registrar
         const deNuevo = await pedir('POST', '/api/asistencias', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.ana.Id, Fecha: hoy }
         });
         assert.equal(deNuevo.status, 201);
@@ -473,17 +470,14 @@ test('API GYMMATE', async (t) => {
     // ------------------------------------------------------------
     await t.test('recordatorios: generar, aviso al administrador, enviar y marcar', async () => {
         // Antes de generar no hay pendientes
-        const antes = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.recepcion });
+        const antes = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.admin });
         assert.equal(antes.status, 200);
         assert.equal(antes.data.conteo.pendientes, 0);
         assert.equal(antes.data.whatsappCloud, false);
 
-        // Entrenador no puede generar
-        assert.equal((await pedir('POST', '/api/recordatorios/generar', { token: ctx.tokens.entrenador })).status, 403);
-
         // Generar: Ana, Jose y Carmen estan por vencer; Luis esta vencido.
         // (Carlos ya fue renovado en la prueba de pagos, por eso ya no aparece.)
-        const gen = await pedir('POST', '/api/recordatorios/generar', { token: ctx.tokens.recepcion });
+        const gen = await pedir('POST', '/api/recordatorios/generar', { token: ctx.tokens.admin });
         assert.equal(gen.status, 200);
         assert.equal(gen.data.data.creados, 4);
         assert.equal(gen.data.data.porVencer, 3);
@@ -491,10 +485,10 @@ test('API GYMMATE', async (t) => {
         assert.equal(gen.data.data.enviados, 0);
 
         // Generar de nuevo no duplica
-        const gen2 = await pedir('POST', '/api/recordatorios/generar', { token: ctx.tokens.recepcion });
+        const gen2 = await pedir('POST', '/api/recordatorios/generar', { token: ctx.tokens.admin });
         assert.equal(gen2.data.data.creados, 0);
 
-        const pend = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.recepcion });
+        const pend = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.admin });
         assert.equal(pend.data.data.length, 4);
         assert.equal(pend.data.conteo.pendientes, 4);
         const anaRec = pend.data.data.find(r => r.IdSocio === ctx.socios.ana.Id);
@@ -507,7 +501,7 @@ test('API GYMMATE', async (t) => {
         assert.equal(luisRec.Tipo, 'Vencido');
 
         // La notificacion de resumen para el panel se creo una sola vez
-        const notis = await pedir('GET', '/api/notificaciones', { token: ctx.tokens.recepcion });
+        const notis = await pedir('GET', '/api/notificaciones', { token: ctx.tokens.admin });
         assert.equal(notis.status, 200);
         assert.ok(notis.data.noLeidas >= 1);
         assert.ok(notis.data.data.some(n => n.Tipo === 'resumen_vencimientos'));
@@ -516,12 +510,7 @@ test('API GYMMATE', async (t) => {
         const sinAdmin = await pedir('GET', '/api/recordatorios/aviso-admin', { token: ctx.tokens.admin });
         assert.equal(sinAdmin.status, 400);
 
-        // Configurar WhatsappAdmin (solo admin)
-        const cfgMala = await pedir('PUT', '/api/configuracion', {
-            token: ctx.tokens.recepcion,
-            body: { WhatsappAdmin: '7100-9999' }
-        });
-        assert.equal(cfgMala.status, 403);
+        // Configurar WhatsappAdmin
         const cfg = await pedir('PUT', '/api/configuracion', {
             token: ctx.tokens.admin,
             body: { WhatsappAdmin: '7100-9999' }
@@ -538,134 +527,129 @@ test('API GYMMATE', async (t) => {
 
         // Enviar en modo manual: devuelve url wa.me y no marca como enviado
         const r1 = pend.data.data.find(r => r.Id !== anaRec.Id);
-        const env = await pedir('POST', '/api/recordatorios/' + r1.Id + '/enviar', { token: ctx.tokens.recepcion });
+        const env = await pedir('POST', '/api/recordatorios/' + r1.Id + '/enviar', { token: ctx.tokens.admin });
         assert.equal(env.status, 200);
         assert.equal(env.data.enviado, false);
         assert.match(env.data.url, /^https:\/\/wa\.me\//);
 
-        const marcar = await pedir('POST', '/api/recordatorios/' + r1.Id + '/marcar-enviado', { token: ctx.tokens.recepcion });
+        const marcar = await pedir('POST', '/api/recordatorios/' + r1.Id + '/marcar-enviado', { token: ctx.tokens.admin });
         assert.equal(marcar.status, 200);
-        assert.equal((await pedir('POST', '/api/recordatorios/' + r1.Id + '/marcar-enviado', { token: ctx.tokens.recepcion })).status, 400);
+        assert.equal((await pedir('POST', '/api/recordatorios/' + r1.Id + '/marcar-enviado', { token: ctx.tokens.admin })).status, 400);
 
-        const trasMarcar = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.recepcion });
+        const trasMarcar = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.admin });
         assert.equal(trasMarcar.data.conteo.pendientes, 3);
-        const enviados = await pedir('GET', '/api/recordatorios?estado=Enviado', { token: ctx.tokens.recepcion });
+        const enviados = await pedir('GET', '/api/recordatorios?estado=Enviado', { token: ctx.tokens.admin });
         assert.equal(enviados.data.conteo.enviados, 1);
         assert.equal(enviados.data.data[0].Id, r1.Id);
 
         // Renovar a Ana elimina su recordatorio pendiente y actualiza su vencimiento
-        assert.equal((await pedir('POST', '/api/recordatorios/' + anaRec.Id + '/enviar', { token: ctx.tokens.entrenador })).status, 403);
         const pagoAna = await pedir('POST', '/api/pagos', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { IdSocio: ctx.socios.ana.Id, IdPlan: ctx.planes.mensual.Id, Monto: 25, FechaPago: hoy, Renovar: true }
         });
         assert.equal(pagoAna.status, 201);
         // Vencia en hoy+2 (sigue vigente): +30 dias al vencimiento actual.
         assert.equal(pagoAna.data.data.socio.FechaVencimiento, U.sumarDias(hoy, 32));
 
-        const trasRenovar = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.recepcion });
+        const trasRenovar = await pedir('GET', '/api/recordatorios?estado=Pendiente', { token: ctx.tokens.admin });
         assert.equal(trasRenovar.data.conteo.pendientes, 2);
         assert.ok(!trasRenovar.data.data.some(r => r.IdSocio === ctx.socios.ana.Id));
 
         // Marcar notificaciones como leidas
-        const leer = await pedir('POST', '/api/notificaciones/leer', { token: ctx.tokens.recepcion });
+        const leer = await pedir('POST', '/api/notificaciones/leer', { token: ctx.tokens.admin });
         assert.equal(leer.status, 200);
-        const notis2 = await pedir('GET', '/api/notificaciones', { token: ctx.tokens.recepcion });
+        const notis2 = await pedir('GET', '/api/notificaciones', { token: ctx.tokens.admin });
         assert.equal(notis2.data.noLeidas, 0);
     });
 
     // ------------------------------------------------------------
-    await t.test('usuarios: alta, edicion, proteccion de la propia cuenta y baja', async () => {
+    await t.test('usuarios: solo administradores, alta, edicion, proteccion de la propia cuenta y baja', async () => {
         const roles = await pedir('GET', '/api/roles', { token: ctx.tokens.admin });
         assert.equal(roles.status, 200);
-        assert.equal(roles.data.data.length, 3);
-        const rolRecepcion = roles.data.data.find(r => r.Nombre === 'Recepcionista');
-        const rolAdmin = roles.data.data.find(r => r.Nombre === 'Administrador');
-        assert.ok(rolRecepcion && rolAdmin);
+        assert.equal(roles.data.data.length, 1);
+        assert.equal(roles.data.data[0].Nombre, 'Administrador');
 
+        // Todas las cuentas se crean con el rol Administrador (aunque se envie otro IdRol).
         const creado = await pedir('POST', '/api/usuarios', {
             token: ctx.tokens.admin,
             body: {
-                NombreCompleto: 'Usuario Prueba',
+                NombreCompleto: 'Administrador Prueba',
                 Usuario: 'prueba',
                 Email: 'prueba@gym.test',
                 Contrasena: 'prueba123',
-                IdRol: rolRecepcion.Id
+                IdRol: 99
             }
         });
         assert.equal(creado.status, 201);
         const u = creado.data.data;
         assert.equal(u.Usuario, 'prueba');
-        assert.equal(u.Rol, 'Recepcionista');
+        assert.equal(u.Rol, 'Administrador');
 
         // Duplicado y validaciones
         assert.equal((await pedir('POST', '/api/usuarios', {
             token: ctx.tokens.admin,
-            body: { NombreCompleto: 'Otro', Usuario: 'prueba', Contrasena: 'prueba123', IdRol: rolRecepcion.Id }
+            body: { NombreCompleto: 'Otro', Usuario: 'prueba', Contrasena: 'prueba123' }
         })).status, 409);
         assert.equal((await pedir('POST', '/api/usuarios', {
             token: ctx.tokens.admin,
-            body: { NombreCompleto: 'Otro', Usuario: 'ab', Contrasena: 'prueba123', IdRol: rolRecepcion.Id }
+            body: { NombreCompleto: 'Otro', Usuario: 'ab', Contrasena: 'prueba123' }
         })).status, 400);
         assert.equal((await pedir('POST', '/api/usuarios', {
             token: ctx.tokens.admin,
-            body: { NombreCompleto: 'Otro', Usuario: 'otro.user', Contrasena: '123', IdRol: rolRecepcion.Id }
+            body: { NombreCompleto: 'Otro', Usuario: 'otro.user', Contrasena: '123' }
         })).status, 400);
 
-        // El nuevo usuario puede iniciar sesion
+        // La nueva cuenta inicia sesion como Administrador y accede a todo.
         const loginNuevo = await login('prueba', 'prueba123');
         assert.equal(loginNuevo.status, 200);
-        assert.equal(loginNuevo.data.rol, 'Recepcionista');
+        assert.equal(loginNuevo.data.rol, 'Administrador');
+        assert.equal((await pedir('GET', '/api/usuarios', { token: loginNuevo.data.token })).status, 200);
+        assert.equal((await pedir('GET', '/api/roles', { token: loginNuevo.data.token })).status, 200);
 
-        // Un recepcionista no administra usuarios
-        assert.equal((await pedir('POST', '/api/usuarios', {
-            token: loginNuevo.data.token,
-            body: { NombreCompleto: 'X', Usuario: 'xxxxx', Contrasena: 'xxxxxx', IdRol: rolRecepcion.Id }
-        })).status, 403);
-
-        // El admin no puede quitarse su propio rol ni eliminarse
+        // El admin no puede desactivarse ni eliminarse a si mismo.
         const me = await pedir('GET', '/api/auth/me', { token: ctx.tokens.admin });
         const adminId = me.data.id;
-        const autoQuitar = await pedir('PUT', '/api/usuarios/' + adminId, {
+        const autoDesactivar = await pedir('PUT', '/api/usuarios/' + adminId, {
             token: ctx.tokens.admin,
-            body: { IdRol: rolRecepcion.Id, Estado: 'Activo' }
+            body: { Estado: 'Inactivo' }
         });
-        assert.equal(autoQuitar.status, 400);
+        assert.equal(autoDesactivar.status, 400);
         const autoEliminar = await pedir('DELETE', '/api/usuarios/' + adminId, { token: ctx.tokens.admin });
         assert.equal(autoEliminar.status, 400);
 
         // Desactivar al usuario nuevo -> no puede iniciar sesion
         const desactivado = await pedir('PUT', '/api/usuarios/' + u.Id, {
             token: ctx.tokens.admin,
-            body: { NombreCompleto: 'Usuario Prueba', Estado: 'Inactivo', IdRol: rolRecepcion.Id }
+            body: { NombreCompleto: 'Administrador Prueba', Estado: 'Inactivo' }
         });
         assert.equal(desactivado.status, 200);
         assert.equal(desactivado.data.data.Estado, 'Inactivo');
+        assert.equal(desactivado.data.data.Rol, 'Administrador');
         const loginInactivo = await login('prueba', 'prueba123');
         assert.equal(loginInactivo.status, 403);
 
-        // Eliminar y confirmar que el login falla
+        // Reactivar conserva el rol y permite volver a entrar.
+        const reactivado = await pedir('PUT', '/api/usuarios/' + u.Id, {
+            token: ctx.tokens.admin,
+            body: { Estado: 'Activo' }
+        });
+        assert.equal(reactivado.status, 200);
+        assert.equal((await login('prueba', 'prueba123')).status, 200);
+
+        // Eliminar y confirmar que el login y el token dejan de servir
         const eliminado = await pedir('DELETE', '/api/usuarios/' + u.Id, { token: ctx.tokens.admin });
         assert.equal(eliminado.status, 200);
         assert.equal((await login('prueba', 'prueba123')).status, 401);
-
-        // El token de un usuario eliminado deja de servir
         const meNuevo = await pedir('GET', '/api/auth/me', { token: loginNuevo.data.token });
         assert.equal(meNuevo.status, 401);
     });
 
     // ------------------------------------------------------------
-    await t.test('configuracion: lectura para todos, escritura solo admin', async () => {
-        const lectura = await pedir('GET', '/api/configuracion', { token: ctx.tokens.entrenador });
+    await t.test('configuracion: lectura y escritura del administrador', async () => {
+        const lectura = await pedir('GET', '/api/configuracion', { token: ctx.tokens.admin });
         assert.equal(lectura.status, 200);
         assert.equal(lectura.data.whatsappCloud, false);
         assert.ok(lectura.data.data.NombreGym);
-
-        const noAdmin = await pedir('PUT', '/api/configuracion', {
-            token: ctx.tokens.recepcion,
-            body: { NombreGym: 'Hackeado' }
-        });
-        assert.equal(noAdmin.status, 403);
 
         const editado = await pedir('PUT', '/api/configuracion', {
             token: ctx.tokens.admin,
@@ -711,12 +695,6 @@ test('API GYMMATE', async (t) => {
         assert.equal(publico.data.data.PlantillaAdmin, undefined);
 
         const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
-        const noAdmin = await pedir('PUT', '/api/configuracion', {
-            token: ctx.tokens.recepcion,
-            body: { Tema: 'oscuro' }
-        });
-        assert.equal(noAdmin.status, 403);
 
         const guardado = await pedir('PUT', '/api/configuracion', {
             token: ctx.tokens.admin,
@@ -778,29 +756,29 @@ test('API GYMMATE', async (t) => {
     // ------------------------------------------------------------
     await t.test('contrasena propia: validacion y cambio efectivo', async () => {
         const mala = await pedir('PUT', '/api/auth/password', {
-            token: ctx.tokens.recepcion,
+            token: ctx.tokens.admin,
             body: { actual: 'incorrecta', nueva: 'nuevaClave123' }
         });
         assert.equal(mala.status, 400);
 
         const corta = await pedir('PUT', '/api/auth/password', {
-            token: ctx.tokens.recepcion,
-            body: { actual: 'recepcion123', nueva: '123' }
+            token: ctx.tokens.admin,
+            body: { actual: 'admin123', nueva: '123' }
         });
         assert.equal(corta.status, 400);
 
         const ok = await pedir('PUT', '/api/auth/password', {
-            token: ctx.tokens.recepcion,
-            body: { actual: 'recepcion123', nueva: 'nuevaClave123' }
+            token: ctx.tokens.admin,
+            body: { actual: 'admin123', nueva: 'nuevaClave123' }
         });
         assert.equal(ok.status, 200);
 
-        assert.equal((await login('recepcion', 'recepcion123')).status, 401);
-        const nuevoLogin = await login('recepcion', 'nuevaClave123');
+        assert.equal((await login('admin', 'admin123')).status, 401);
+        const nuevoLogin = await login('admin', 'nuevaClave123');
         assert.equal(nuevoLogin.status, 200);
 
         // El token anterior sigue siendo valido hasta expirar
-        assert.equal((await pedir('GET', '/api/auth/me', { token: ctx.tokens.recepcion })).status, 200);
+        assert.equal((await pedir('GET', '/api/auth/me', { token: ctx.tokens.admin })).status, 200);
     });
 
     // ------------------------------------------------------------

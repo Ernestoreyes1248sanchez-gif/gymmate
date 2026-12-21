@@ -129,6 +129,9 @@ function crearAutenticacion(db) {
 
             if (!u) return fallo(res, 401, 'Sesión inválida.');
             if (String(u.Estado).toLowerCase() !== 'activo') return fallo(res, 403, 'La cuenta está desactivada.');
+            if (String(u.Rol).toLowerCase() !== 'administrador') {
+                return fallo(res, 403, 'GYMMATE está disponible únicamente para el Administrador.');
+            }
 
             req.user = {
                 id: Number(u.Id),
@@ -252,6 +255,11 @@ function crearServidor(dbExterna) {
 
             const valida = await bcrypt.compare(contrasena, String(u.Contrasena || ''));
             if (!valida) return fallo(res, 401, 'Usuario o contraseña incorrectos.');
+
+            // GYMMATE es un sistema de uso exclusivo del Administrador.
+            if (String(u.Rol).toLowerCase() !== 'administrador') {
+                return fallo(res, 403, 'GYMMATE está disponible únicamente para el Administrador.');
+            }
 
             db.prepare("UPDATE Usuarios SET UltimoAcceso = datetime('now', 'localtime') WHERE Id = ?").run(u.Id);
 
@@ -447,7 +455,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/socios', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.post('/api/socios', requiereRol('Administrador'), (req, res) => {
         try {
             const b = req.body || {};
             const cfg = leerConfig(db);
@@ -562,7 +570,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.get('/api/socios/:id/enlace-whatsapp', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.get('/api/socios/:id/enlace-whatsapp', requiereRol('Administrador'), (req, res) => {
         try {
             const id = aEntero(req.params.id);
             const cfg = leerConfig(db);
@@ -611,7 +619,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.put('/api/socios/:id', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.put('/api/socios/:id', requiereRol('Administrador'), (req, res) => {
         try {
             const id = aEntero(req.params.id);
             const actual = id ? db.prepare('SELECT * FROM Socios WHERE Id = ?').get(id) : null;
@@ -734,7 +742,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/socios/:id/reactivar', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.post('/api/socios/:id/reactivar', requiereRol('Administrador'), (req, res) => {
         try {
             const id = aEntero(req.params.id);
             const socio = id ? db.prepare('SELECT Id, Nombre FROM Socios WHERE Id = ?').get(id) : null;
@@ -854,7 +862,7 @@ function crearServidor(dbExterna) {
     });
 
     // ==================== PAGOS ====================
-    app.get('/api/pagos', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.get('/api/pagos', requiereRol('Administrador'), (req, res) => {
         try {
             const desde = req.query.desde ? GymUtils.normalizarFechaISO(req.query.desde) : '';
             const hasta = req.query.hasta ? GymUtils.normalizarFechaISO(req.query.hasta) : '';
@@ -899,7 +907,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/pagos', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.post('/api/pagos', requiereRol('Administrador'), (req, res) => {
         try {
             const b = req.body || {};
             const hoy = GymUtils.hoyISO();
@@ -1106,7 +1114,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/asistencias', requiereRol('Administrador', 'Recepcionista', 'Entrenador'), (req, res) => {
+    app.post('/api/asistencias', requiereRol('Administrador'), (req, res) => {
         try {
             const b = req.body || {};
             const cfg = leerConfig(db);
@@ -1162,7 +1170,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.delete('/api/asistencias/:id', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.delete('/api/asistencias/:id', requiereRol('Administrador'), (req, res) => {
         try {
             const id = aEntero(req.params.id);
             const registro = id ? db.prepare('SELECT Id FROM Asistencias WHERE Id = ?').get(id) : null;
@@ -1176,7 +1184,7 @@ function crearServidor(dbExterna) {
     });
 
     // ==================== RECORDATORIOS WHATSAPP ====================
-    app.get('/api/recordatorios', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.get('/api/recordatorios', requiereRol('Administrador'), (req, res) => {
         try {
             const hoy = GymUtils.hoyISO();
             const estado = ['Pendiente', 'Enviado'].includes(req.query.estado) ? req.query.estado : 'Pendiente';
@@ -1205,7 +1213,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/recordatorios/generar', requiereRol('Administrador', 'Recepcionista'), async (req, res) => {
+    app.post('/api/recordatorios/generar', requiereRol('Administrador'), async (req, res) => {
         try {
             const resultado = await revisarVencimientos(db);
             return res.json({
@@ -1220,7 +1228,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.get('/api/recordatorios/aviso-admin', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.get('/api/recordatorios/aviso-admin', requiereRol('Administrador'), (req, res) => {
         try {
             const cfg = leerConfig(db);
             const resumen = resumenParaAdmin(db, cfg, GymUtils.hoyISO());
@@ -1243,7 +1251,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/recordatorios/:id/enviar', requiereRol('Administrador', 'Recepcionista'), async (req, res) => {
+    app.post('/api/recordatorios/:id/enviar', requiereRol('Administrador'), async (req, res) => {
         try {
             const id = aEntero(req.params.id);
             const r = id ? db.prepare('SELECT * FROM Recordatorios WHERE Id = ?').get(id) : null;
@@ -1280,7 +1288,7 @@ function crearServidor(dbExterna) {
         }
     });
 
-    app.post('/api/recordatorios/:id/marcar-enviado', requiereRol('Administrador', 'Recepcionista'), (req, res) => {
+    app.post('/api/recordatorios/:id/marcar-enviado', requiereRol('Administrador'), (req, res) => {
         try {
             const id = aEntero(req.params.id);
             const r = id ? db.prepare('SELECT * FROM Recordatorios WHERE Id = ?').get(id) : null;
@@ -1317,7 +1325,8 @@ function crearServidor(dbExterna) {
     // ==================== USUARIOS (solo Administrador) ====================
     app.get('/api/roles', requiereRol('Administrador'), (req, res) => {
         try {
-            const data = db.prepare('SELECT * FROM Roles ORDER BY Id ASC').all();
+            // Rol unico del sistema: Administrador.
+            const data = db.prepare("SELECT * FROM Roles WHERE Nombre = 'Administrador' ORDER BY Id ASC").all();
             res.json({ success: true, data });
         } catch (err) {
             return error500(res, err, 'GET /api/roles');
@@ -1345,7 +1354,9 @@ function crearServidor(dbExterna) {
             const usuario = limpiarTexto(b.Usuario, 50).toLowerCase();
             const email = limpiarTexto(b.Email, 120);
             const contrasena = String(b.Contrasena || '');
-            const idRol = aEntero(b.IdRol);
+            // Todas las cuentas pertenecen al rol Administrador.
+            const rolAdmin = db.prepare("SELECT Id FROM Roles WHERE Nombre = 'Administrador'").get();
+            const idRol = Number(rolAdmin.Id);
 
             if (!nombre) return fallo(res, 400, 'El nombre completo es obligatorio.');
             if (!/^[a-z0-9._-]{3,50}$/.test(usuario)) {
@@ -1353,9 +1364,6 @@ function crearServidor(dbExterna) {
             }
             if (email && !esEmailValido(email)) return fallo(res, 400, 'El correo electrónico no es válido.');
             if (contrasena.length < 6) return fallo(res, 400, 'La contraseña debe tener al menos 6 caracteres.');
-            if (!idRol || !db.prepare('SELECT Id FROM Roles WHERE Id = ?').get(idRol)) {
-                return fallo(res, 400, 'Selecciona un rol válido.');
-            }
             if (db.prepare('SELECT Id FROM Usuarios WHERE Usuario = ? COLLATE NOCASE').get(usuario)) {
                 return fallo(res, 409, 'Ya existe un usuario con ese nombre de usuario.');
             }
@@ -1389,19 +1397,17 @@ function crearServidor(dbExterna) {
             const email = b.Email !== undefined ? limpiarTexto(b.Email, 120) : (actual.Email || '');
             if (email && !esEmailValido(email)) return fallo(res, 400, 'El correo electrónico no es válido.');
 
-            const idRol = b.IdRol !== undefined ? aEntero(b.IdRol) : Number(actual.IdRol);
-            if (!idRol || !db.prepare('SELECT Id FROM Roles WHERE Id = ?').get(idRol)) {
-                return fallo(res, 400, 'Selecciona un rol válido.');
-            }
+            // Rol unico: Administrador (se ignora cualquier otro rol recibido).
+            const rolAdmin = db.prepare("SELECT Id FROM Roles WHERE Nombre = 'Administrador'").get();
+            const idRol = Number(rolAdmin.Id);
             const estado = b.Estado !== undefined ? (ESTADOS_USUARIO.includes(b.Estado) ? b.Estado : null) : actual.Estado;
             if (!estado) return fallo(res, 400, 'El estado debe ser Activo o Inactivo.');
 
             // Protecciones: no quedarse sin administradores activos
-            const rolAdmin = db.prepare("SELECT Id FROM Roles WHERE Nombre = 'Administrador'").get();
             const esAdminActivo = Number(actual.IdRol) === Number(rolAdmin.Id) && String(actual.Estado).toLowerCase() === 'activo';
             const seguiraAdminActivo = idRol === Number(rolAdmin.Id) && String(estado).toLowerCase() === 'activo';
             if (id === req.user.id && (idRol !== Number(rolAdmin.Id) || String(estado).toLowerCase() !== 'activo')) {
-                return fallo(res, 400, 'No puedes desactivar tu propia cuenta ni quitarte el rol de administrador.');
+                return fallo(res, 400, 'No puedes desactivar tu propia cuenta.');
             }
             if (esAdminActivo && !seguiraAdminActivo) {
                 const otros = Number(db.prepare(`

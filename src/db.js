@@ -13,7 +13,8 @@ const {
     redondear2
 } = require('../public/utils');
 
-const ROLES = ['Administrador', 'Recepcionista', 'Entrenador'];
+// El sistema es solo para el Administrador: rol unico.
+const ROLES = ['Administrador'];
 
 const CATEGORIAS_GASTO = ['Renta', 'Servicios', 'Planilla', 'Mantenimiento', 'Equipamiento', 'Marketing', 'Otros'];
 
@@ -192,12 +193,31 @@ function sembrarBase(db, { demo = true, silencioso = false } = {}) {
     const contar = (tabla) => Number(db.prepare('SELECT COUNT(*) AS n FROM ' + tabla).get().n);
     const esNueva = contar('Usuarios') === 0;
 
-    // Roles fijos del sistema
-    const roles = {};
-    for (const nombre of ROLES) {
-        db.prepare('INSERT OR IGNORE INTO Roles (Nombre) VALUES (?)').run(nombre);
+    // Migracion: versiones anteriores permitian Recepcionista/Entrenador.
+    // Se eliminan esas cuentas (conservando el historial, que queda con IdUsuario en NULL) y los roles sobrantes.
+    db.prepare('INSERT OR IGNORE INTO Roles (Nombre) VALUES (?)').run('Administrador');
+    const filaAdmin = db.prepare("SELECT Id FROM Roles WHERE Nombre = 'Administrador'").get();
+    const idRolAdmin = Number(filaAdmin.Id);
+    const roles = { Administrador: idRolAdmin };
+
+    const cuentasNoAdmin = db.prepare('SELECT Id FROM Usuarios WHERE IdRol <> ?').all(idRolAdmin);
+    if (cuentasNoAdmin.length) {
+        db.exec('BEGIN');
+        try {
+            for (const fila of cuentasNoAdmin) {
+                const idViejo = Number(fila.Id);
+                db.prepare('UPDATE Pagos SET IdUsuario = NULL WHERE IdUsuario = ?').run(idViejo);
+                db.prepare('UPDATE Gastos SET IdUsuario = NULL WHERE IdUsuario = ?').run(idViejo);
+                db.prepare('UPDATE Asistencias SET IdUsuario = NULL WHERE IdUsuario = ?').run(idViejo);
+                db.prepare('DELETE FROM Usuarios WHERE Id = ?').run(idViejo);
+            }
+            db.exec('COMMIT');
+        } catch (err) {
+            try { db.exec('ROLLBACK'); } catch (e) { /* transaccion ya cerrada */ }
+            throw err;
+        }
     }
-    for (const fila of db.prepare('SELECT Id, Nombre FROM Roles').all()) roles[fila.Nombre] = Number(fila.Id);
+    db.prepare("DELETE FROM Roles WHERE Nombre <> 'Administrador'").run();
 
     // Configuracion por defecto (solo claves ausentes)
     const existeClave = db.prepare('SELECT 1 AS ok FROM Configuracion WHERE Clave = ?');
@@ -228,14 +248,11 @@ function sembrarBase(db, { demo = true, silencioso = false } = {}) {
             'INSERT INTO Usuarios (NombreCompleto, Usuario, Email, Contrasena, IdRol, Estado) VALUES (?, ?, ?, ?, ?, ?)'
         );
         const hash = (clave) => bcrypt.hashSync(clave, 10);
-        stmtUsuario.run('Administrador GYMMATE', 'admin', 'admin@gymmate.local', hash('admin123'), roles.Administrador, 'Activo');
-        const idAdmin = 1;
-        stmtUsuario.run('Recepción GYMMATE', 'recepcion', 'recepcion@gymmate.local', hash('recepcion123'), roles.Recepcionista, 'Activo');
-        const idRecepcion = 2;
-        stmtUsuario.run('Entrenador GYMMATE', 'entrenador', 'entrenador@gymmate.local', hash('entrenador123'), roles.Entrenador, 'Activo');
+        const infoAdmin = stmtUsuario.run('Administrador GYMMATE', 'admin', 'admin@gymmate.local', hash('admin123'), roles.Administrador, 'Activo');
+        const idAdmin = Number(infoAdmin.lastInsertRowid);
 
         if (demo) {
-            sembrarDemo(db, { planes, idAdmin, idRecepcion });
+            sembrarDemo(db, { planes, idAdmin });
         }
     }
 
@@ -249,7 +266,7 @@ function sembrarBase(db, { demo = true, silencioso = false } = {}) {
 // ------------------------------------------------------------
 // Datos de demostracion (solo para bases nuevas)
 // ------------------------------------------------------------
-function sembrarDemo(db, { planes, idAdmin, idRecepcion }) {
+function sembrarDemo(db, { planes, idAdmin }) {
     const hoy = hoyISO();
     const sello = ahoraLocal();
 
@@ -337,7 +354,7 @@ function sembrarDemo(db, { planes, idAdmin, idRecepcion }) {
             const metodo = indice % 2 === 0 ? 'Efectivo' : 'Tarjeta';
             insertarPago.run(
                 idSocio, plan.id, 'Membresía', redondear2(plan.precio), metodo, fechaPago,
-                fechaPago, sumarDias(fechaPago, plan.duracion), null, idRecepcion, sello
+                fechaPago, sumarDias(fechaPago, plan.duracion), null, idAdmin, sello
             );
         });
 
@@ -345,12 +362,12 @@ function sembrarDemo(db, { planes, idAdmin, idRecepcion }) {
         if (s.inscripcionHace >= 150) {
             insertarPago.run(
                 idSocio, null, 'Inscripción', 5, 'Efectivo', fechaInscripcion,
-                null, null, 'Carné de socio', idRecepcion, sello
+                null, null, 'Carné de socio', idAdmin, sello
             );
         }
 
         s.asistenciasHace.forEach((dias, indice) => {
-            insertarAsistencia.run(idSocio, sumarDias(hoy, -dias), horas[(idSocio + indice) % horas.length], idRecepcion, sello);
+            insertarAsistencia.run(idSocio, sumarDias(hoy, -dias), horas[(idSocio + indice) % horas.length], idAdmin, sello);
         });
     }
 
