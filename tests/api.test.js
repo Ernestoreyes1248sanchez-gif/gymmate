@@ -701,6 +701,81 @@ test('API GYMMATE', async (t) => {
     });
 
     // ------------------------------------------------------------
+    await t.test('apariencia: endpoint publico, personalizacion y validaciones', async () => {
+        const publico = await pedir('GET', '/api/apariencia');
+        assert.equal(publico.status, 200);
+        assert.equal(publico.data.data.Tema, 'claro');
+        assert.equal(publico.data.data.ColorPrincipal, '#16a34a');
+        assert.equal(publico.data.data.NombreGym, 'GYMMATE Test');
+        assert.equal(publico.data.data.WhatsappAdmin, undefined);
+        assert.equal(publico.data.data.PlantillaAdmin, undefined);
+
+        const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+        const noAdmin = await pedir('PUT', '/api/configuracion', {
+            token: ctx.tokens.recepcion,
+            body: { Tema: 'oscuro' }
+        });
+        assert.equal(noAdmin.status, 403);
+
+        const guardado = await pedir('PUT', '/api/configuracion', {
+            token: ctx.tokens.admin,
+            body: {
+                Tema: 'oscuro',
+                ColorPrincipal: '#2563EB',
+                Logo: png,
+                LoginFondo: png,
+                LoginFondoOpacidad: 55,
+                LoginEtiqueta: 'Mi Gym',
+                LoginTitulo: 'Bienvenido a mi gimnasio',
+                LoginSubtitulo: 'Entrena con nosotros',
+                LoginFormTitulo: 'Hola de nuevo',
+                LoginFormTexto: 'Ingresa tus datos',
+                MostrarDemo: false
+            }
+        });
+        assert.equal(guardado.status, 200);
+        assert.equal(guardado.data.data.Tema, 'oscuro');
+        assert.equal(guardado.data.data.ColorPrincipal, '#2563eb');
+        assert.equal(guardado.data.data.Logo, png);
+        assert.equal(guardado.data.data.LoginFondo, png);
+        assert.equal(guardado.data.data.LoginFondoOpacidad, '55');
+        assert.equal(guardado.data.data.LoginTitulo, 'Bienvenido a mi gimnasio');
+        assert.equal(guardado.data.data.MostrarDemo, '0');
+
+        const publico2 = await pedir('GET', '/api/apariencia');
+        assert.equal(publico2.data.data.Logo, png);
+        assert.equal(publico2.data.data.Tema, 'oscuro');
+        assert.equal(publico2.data.data.LoginTitulo, 'Bienvenido a mi gimnasio');
+        assert.equal(publico2.data.data.MostrarDemo, '0');
+
+        const invalidos = [
+            { Tema: 'neon' },
+            { ColorPrincipal: 'verde' },
+            { Logo: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+            { Logo: 'data:image/png;base64,AAAA' },
+            { Logo: 'data:image/png;base64,' + 'A'.repeat(350000) },
+            { LoginFondo: 'javascript:alert(1)' },
+            { LoginFondo: 'data:image/png;base64,' + 'A'.repeat(800000) },
+            { LoginFondoOpacidad: 150 },
+            { LoginFondoOpacidad: 12.5 }
+        ];
+        for (const body of invalidos) {
+            const r = await pedir('PUT', '/api/configuracion', { token: ctx.tokens.admin, body });
+            assert.equal(r.status, 400, JSON.stringify(body).slice(0, 70));
+        }
+
+        const sinFondo = await pedir('PUT', '/api/configuracion', {
+            token: ctx.tokens.admin,
+            body: { LoginFondo: 'ninguno', Logo: '', Tema: 'auto' }
+        });
+        assert.equal(sinFondo.status, 200);
+        assert.equal(sinFondo.data.data.LoginFondo, 'ninguno');
+        assert.equal(sinFondo.data.data.Logo, '');
+        assert.equal(sinFondo.data.data.Tema, 'auto');
+    });
+
+    // ------------------------------------------------------------
     await t.test('contrasena propia: validacion y cambio efectivo', async () => {
         const mala = await pedir('PUT', '/api/auth/password', {
             token: ctx.tokens.recepcion,

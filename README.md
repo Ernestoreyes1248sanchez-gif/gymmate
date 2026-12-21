@@ -18,6 +18,7 @@
 - **Recordatorios por WhatsApp:** detecta socios por vencer y vencidos, redacta el mensaje con plantillas y lo envía o lo deja pendiente para abrir WhatsApp manualmente. Incluye **resumen para el administrador**.
 - **Usuarios y roles:** tres roles con permisos diferenciados.
 - **Configuración:** nombre del gimnasio, moneda, código de país, días de aviso, WhatsApp del administrador y plantillas de mensajes con vista previa.
+- **Apariencia personalizable:** tema claro, oscuro o automático, paletas de color (con color personalizado y contraste automático de letras), logo del gimnasio, imagen y opacidad del fondo del inicio de sesión, textos del login y opción para ocultar las cuentas demo. Todo con vista previa en vivo.
 - **Aplicación de escritorio (Electron)** opcional, con la misma interfaz y el servidor embebido.
 
 ---
@@ -160,7 +161,23 @@ Al registrar un pago que renueva la membresía (`Renovar`), el nuevo vencimiento
 | `WHATSAPP_API_VERSION`       | Versión de la Graph API                                                     | `v20.0`           |
 | `GYMMATE_GPU`                | `1` reactiva la aceleración por GPU en Electron (solo diagnóstico)          | –                 |
 
-Los ajustes del gimnasio (nombre, moneda, código de país, días de aviso, WhatsApp del administrador, plantillas) se guardan en la base de datos y se editan desde la interfaz.
+Los ajustes del gimnasio (nombre, moneda, código de país, días de aviso, WhatsApp del administrador, plantillas y apariencia) se guardan en la base de datos y se editan desde la interfaz.
+
+---
+
+## Apariencia y personalización
+
+Solo el **Administrador** puede cambiar la apariencia desde *Configuración → Apariencia del sistema*; los demás roles ven la sección en modo lectura. Los cambios se aplican a todo el sistema (panel y pantalla de inicio de sesión) y se guardan en la tabla `Configuracion`:
+
+- **Tema:** claro, oscuro o automático (sigue la preferencia del dispositivo).
+- **Color principal:** 8 paletas predefinidas (verde, azul, morado, rojo, naranja, turquesa, rosa y grafito) o un color personalizado. El color del texto de botones e insignias se elige automáticamente para mantener el contraste.
+- **Logo del gimnasio:** se sube desde el equipo (PNG, JPG o WebP), se ajusta en el navegador a 256 px (máx. 240 KB) y se usa en el login, la barra superior y el ícono de la pestaña. Se puede quitar en cualquier momento.
+- **Fondo del inicio de sesión:** imagen propia o la imagen por defecto, con control de opacidad (0–100 %). La imagen se optimiza en el navegador a 1600 px (máx. 550 KB) o se puede dejar sin imagen.
+- **Textos del inicio de sesión:** etiqueta, título, subtítulo, título y texto del formulario. El nombre del gimnasio se toma de *Datos del gimnasio*.
+- **Cuentas demo:** casilla para ocultar las credenciales de demostración en el login.
+- **Restaurar apariencia:** devuelve tema, color, logo, fondo, textos y cuentas demo a sus valores por defecto.
+
+La apariencia se sirve antes de iniciar sesión mediante el endpoint público `GET /api/apariencia` (solo devuelve las 12 claves visuales, sin datos sensibles) y se cachea en `localStorage` para pintar la interfaz sin parpadeos.
 
 ---
 
@@ -185,10 +202,10 @@ Los ajustes del gimnasio (nombre, moneda, código de país, días de aviso, What
 npm test
 ```
 
-Se ejecutan **29 pruebas** con `node --test`:
+Se ejecutan **30 pruebas** con `node --test`:
 
 - `tests/utils.test.js`: utilidades puras (formatos de número, fechas, teléfonos, plantillas, cálculo de renovación, CSV, etc.).
-- `tests/api.test.js`: integración real contra el servidor Express con una base SQLite temporal (login, roles, dashboard, socios, planes, pagos, gastos, asistencias, recordatorios, usuarios, configuración, contraseña y SPA).
+- `tests/api.test.js`: integración real contra el servidor Express con una base SQLite temporal (login, roles, dashboard, socios, planes, pagos, gastos, asistencias, recordatorios, usuarios, configuración, apariencia y contraseña, y SPA).
 
 Las pruebas no tocan la base real: usan un archivo temporal que se elimina al terminar.
 

@@ -18,8 +18,8 @@ GYMMATE es un proyecto **nuevo e independiente**. COMEDMATE se usó únicamente 
 - **Dominio de gimnasio:** socios y membresías con vencimientos, planes con duración en días, renovación automática de vigencia, pagos, gastos, asistencia (check-in), bajas lógicas y reactivación.
 - **Recordatorios por WhatsApp:** detección de socios por vencer y vencidos, plantillas editables con vista previa, modo manual con enlaces `wa.me`, modo automático opcional con WhatsApp Cloud API, control de pendientes/enviados y resumen dirigido al administrador con notificación en el panel.
 - **Servidor y API:** `server.js` con Express 5, API REST completa, autorización por rol en cada ruta, límite de intentos de inicio de sesión, cabeceras de seguridad y CSP estricta sin scripts inline.
-- **Interfaz:** SPA en JavaScript sin framework (`public/index.html`, `style.css`, `app.js`) con inicio, socios, planes, asistencia, pagos, recordatorios, gastos, usuarios y configuración.
-- **Pruebas y scripts:** suite de 29 pruebas automatizadas, comprobación de conexión a la base y reinicio de datos demo.
+- **Interfaz:** SPA en JavaScript sin framework (`public/index.html`, `style.css`, `app.js`) con inicio, socios, planes, asistencia, pagos, recordatorios, gastos, usuarios y configuración, además de apariencia personalizable (tema claro/oscuro/automático, paletas con contraste automático, logo, fondo y textos del login).
+- **Pruebas y scripts:** suite de 30 pruebas automatizadas, comprobación de conexión a la base y reinicio de datos demo.
 - **Aplicación de escritorio:** ejecutable portable de Windows mediante Electron.
 
 ## Verificación

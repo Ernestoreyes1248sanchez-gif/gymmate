@@ -51,6 +51,43 @@ function esEmailValido(email) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+// Claves de apariencia que el login necesita antes de autenticar (sin datos sensibles).
+const APARIENCIA_PUBLICA = [
+    'NombreGym', 'Tema', 'ColorPrincipal', 'Logo', 'LoginFondo', 'LoginFondoOpacidad',
+    'LoginEtiqueta', 'LoginTitulo', 'LoginSubtitulo', 'LoginFormTitulo', 'LoginFormTexto', 'MostrarDemo'
+];
+const MAX_LOGO_BYTES = 240 * 1024;
+const MAX_FONDO_BYTES = 560 * 1024;
+const TIPOS_IMAGEN = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
+
+function esDataUrlImagen(valor, maxBytes) {
+    if (typeof valor !== 'string') return false;
+    const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(valor);
+    if (!m) return false;
+    const limpio = m[2].replace(/\s+/g, '');
+    if (!limpio || limpio.length % 4 !== 0) return false;
+    if (Math.floor(limpio.length / 4) * 3 > maxBytes + 4) return false;
+    let buf;
+    try { buf = Buffer.from(limpio, 'base64'); } catch (e) { return false; }
+    if (!buf || buf.length < 12 || buf.length > maxBytes) return false;
+    const tipo = Object.keys(TIPOS_IMAGEN).find(k => TIPOS_IMAGEN[k] === m[1]);
+    if (tipo === 'png') return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+    if (tipo === 'jpeg') return buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF;
+    if (tipo === 'webp') return buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+    return false;
+}
+
+function datosApariencia(cfg) {
+    const salida = {};
+    for (const clave of APARIENCIA_PUBLICA) {
+        const valor = cfg && cfg[clave] !== undefined && cfg[clave] !== null
+            ? cfg[clave]
+            : (CONFIG_POR_DEFECTO[clave] !== undefined ? CONFIG_POR_DEFECTO[clave] : '');
+        salida[clave] = String(valor);
+    }
+    return salida;
+}
+
 function fallo(res, codigo, mensaje) {
     return res.status(codigo).json({ success: false, message: mensaje });
 }
@@ -170,6 +207,15 @@ function crearServidor(dbExterna) {
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
         next();
+    });
+
+    // Apariencia publica: permite pintar el inicio de sesion antes de autenticar.
+    app.get('/api/apariencia', (req, res) => {
+        try {
+            res.json({ success: true, data: datosApariencia(leerConfig(db)) });
+        } catch (err) {
+            return error500(res, err, 'GET /api/apariencia');
+        }
     });
 
     const loginLimiter = rateLimit({
@@ -1504,6 +1550,49 @@ function crearServidor(dbExterna) {
                     }
                     cambios[clave] = v;
                 }
+            }
+
+            // Apariencia e identidad visual
+            if (b.Tema !== undefined) {
+                const v = limpiarTexto(b.Tema, 10).toLowerCase();
+                if (!['claro', 'oscuro', 'auto'].includes(v)) {
+                    return fallo(res, 400, 'El tema debe ser claro, oscuro o automático.');
+                }
+                cambios.Tema = v;
+            }
+            if (b.ColorPrincipal !== undefined) {
+                const v = limpiarTexto(b.ColorPrincipal, 7).toLowerCase();
+                if (!/^#[0-9a-f]{6}$/.test(v)) {
+                    return fallo(res, 400, 'El color principal debe ser un color hexadecimal válido (ej. #16a34a).');
+                }
+                cambios.ColorPrincipal = v;
+            }
+            if (b.Logo !== undefined) {
+                const v = typeof b.Logo === 'string' ? b.Logo.trim() : '';
+                if (v && !esDataUrlImagen(v, MAX_LOGO_BYTES)) {
+                    return fallo(res, 400, 'El logo debe ser una imagen PNG, JPG o WebP válida de máximo 240 KB.');
+                }
+                cambios.Logo = v;
+            }
+            if (b.LoginFondo !== undefined) {
+                const v = typeof b.LoginFondo === 'string' ? b.LoginFondo.trim() : '';
+                if (v && v !== 'ninguno' && !esDataUrlImagen(v, MAX_FONDO_BYTES)) {
+                    return fallo(res, 400, 'El fondo del inicio de sesión debe ser una imagen PNG, JPG o WebP válida de máximo 550 KB, o "ninguno".');
+                }
+                cambios.LoginFondo = v;
+            }
+            if (b.LoginFondoOpacidad !== undefined) {
+                const n = Number(b.LoginFondoOpacidad);
+                if (!Number.isInteger(n) || n < 0 || n > 100) {
+                    return fallo(res, 400, 'La opacidad del fondo debe ser un número entero entre 0 y 100.');
+                }
+                cambios.LoginFondoOpacidad = String(n);
+            }
+            for (const [clave, maximo] of [['LoginEtiqueta', 30], ['LoginTitulo', 90], ['LoginSubtitulo', 220], ['LoginFormTitulo', 60], ['LoginFormTexto', 160]]) {
+                if (b[clave] !== undefined) cambios[clave] = limpiarTexto(b[clave], maximo);
+            }
+            if (b.MostrarDemo !== undefined) {
+                cambios.MostrarDemo = (b.MostrarDemo === true || b.MostrarDemo === 1 || b.MostrarDemo === '1' || b.MostrarDemo === 'true') ? '1' : '0';
             }
 
             guardarConfig(db, cambios);

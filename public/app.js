@@ -45,11 +45,41 @@
         PlantillaAdmin: 'Hola 👋 Resumen de {gym} ({fecha}): {por_vencer} socio(s) por vencer y {vencidos} vencido(s).{detalle}'
     };
 
+    // Apariencia e identidad visual (mismos valores por defecto que el servidor)
+    const APARIENCIA_DEFECTO = {
+        NombreGym: 'GYMMATE Fitness',
+        Tema: 'claro',
+        ColorPrincipal: '#16a34a',
+        Logo: '',
+        LoginFondo: '',
+        LoginFondoOpacidad: '28',
+        LoginEtiqueta: 'GYMMATE',
+        LoginTitulo: 'Tu gimnasio, bien administrado.',
+        LoginSubtitulo: 'Socios, membresías, pagos, asistencia y recordatorios por WhatsApp en un solo lugar.',
+        LoginFormTitulo: 'Bienvenido de nuevo',
+        LoginFormTexto: 'Ingresa con tu cuenta para administrar el gimnasio.',
+        MostrarDemo: '1'
+    };
+    const CLAVES_APARIENCIA = Object.keys(APARIENCIA_DEFECTO);
+    const PALETAS = [
+        { nombre: 'Verde', hex: '#16a34a' },
+        { nombre: 'Azul', hex: '#2563eb' },
+        { nombre: 'Morado', hex: '#7c3aed' },
+        { nombre: 'Rojo', hex: '#dc2626' },
+        { nombre: 'Naranja', hex: '#ea580c' },
+        { nombre: 'Turquesa', hex: '#0d9488' },
+        { nombre: 'Rosa', hex: '#db2777' },
+        { nombre: 'Grafito', hex: '#334155' }
+    ];
+    const FAVICON_DEFECTO = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316a34a'/%3E%3Cpath d='M12 27h5v10h-5zM47 27h5v10h-5zM19 21h7v22h-7zM38 21h7v22h-7zM26 29h12v6H26z' fill='%23ffffff'/%3E%3C/svg%3E`;
+
     // ---------------- Estado en memoria ----------------
     const state = {
         token: sessionStorage.getItem('gymmate_token') || '',
         usuario: null,
         cfg: null,
+        apariencia: Object.assign({}, APARIENCIA_DEFECTO),
+        aparienciaEdicion: {},
         whatsappCloud: false,
         vista: 'inicio',
         vistaToken: 0,
@@ -122,6 +152,39 @@
     function debounce(clave, fn, ms = 300) {
         clearTimeout(state.debounces[clave]);
         state.debounces[clave] = setTimeout(fn, ms);
+    }
+
+    // ---------------- Color e imágenes (apariencia) ----------------
+    const IMAGEN_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+    function esImagenDataUrl(valor) { return typeof valor === 'string' && IMAGEN_DATA_URL.test(valor); }
+    function hexARgb(hex) {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+        if (!m) return [22, 163, 74];
+        const n = parseInt(m[1], 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function rgbAHex(r, g, b) {
+        const a = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+        return '#' + a(r) + a(g) + a(b);
+    }
+    function mezclarColor(hexA, hexB, proporcion) {
+        const a = hexARgb(hexA);
+        const b = hexARgb(hexB);
+        const t = Math.max(0, Math.min(1, Number(proporcion) || 0));
+        return rgbAHex(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+    }
+    function luminanciaColor(hex) {
+        const lineal = hexARgb(hex).map(v => {
+            const c = v / 255;
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * lineal[0] + 0.7152 * lineal[1] + 0.0722 * lineal[2];
+    }
+    // El texto sobre el color principal se elige buscando al menos 3:1 de contraste
+    // con blanco (botones, insignias, íconos); si no lo alcanza, se usa texto oscuro.
+    function textoSobreColor(hex) {
+        const contrasteBlanco = 1.05 / (luminanciaColor(hex) + 0.05);
+        return contrasteBlanco >= 3 ? '#ffffff' : '#0f172a';
     }
 
     // ---------------- API ----------------
@@ -264,10 +327,119 @@
         });
     }
 
+    // ---------------- Apariencia (tema, paleta, logo, login) ----------------
+    function setTexto(sel, valor) {
+        const el = $(sel);
+        if (el) el.textContent = valor;
+    }
+
+    function aplicarTema(tema) {
+        const preferido = ['claro', 'oscuro', 'auto'].includes(tema) ? tema : 'claro';
+        let oscuro = preferido === 'oscuro';
+        if (preferido === 'auto') {
+            try { oscuro = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { oscuro = false; }
+        }
+        document.documentElement.dataset.tema = preferido;
+        document.documentElement.dataset.theme = oscuro ? 'oscuro' : 'claro';
+    }
+
+    function aplicarLogoUI(logo) {
+        const marcaTop = $('#topbarBrandMark');
+        const logoLogin = $('#loginBrandLogo');
+        const iconoForm = $('#loginFormLogoIcon');
+        const favicon = document.querySelector('link[rel="icon"]');
+        if (logo) {
+            const nombre = (state.apariencia && state.apariencia.NombreGym) || 'GYMMATE';
+            if (marcaTop) {
+                marcaTop.innerHTML = `<img src="${logo}" alt="">`;
+                marcaTop.classList.add('con-logo');
+            }
+            if (logoLogin) {
+                logoLogin.innerHTML = `<img src="${logo}" alt="Logo de ${esc(nombre)}">`;
+                logoLogin.classList.add('con-logo');
+            }
+            if (favicon) favicon.href = logo;
+        } else {
+            if (marcaTop) {
+                marcaTop.textContent = 'fitness_center';
+                marcaTop.classList.remove('con-logo');
+            }
+            if (logoLogin) {
+                logoLogin.textContent = 'fitness_center';
+                logoLogin.classList.remove('con-logo');
+            }
+            if (favicon) favicon.href = FAVICON_DEFECTO;
+        }
+        if (iconoForm) {
+            if (logo) iconoForm.outerHTML = `<img id="loginFormLogoIcon" class="logo-mini" src="${logo}" alt="">`;
+            else iconoForm.outerHTML = `<span id="loginFormLogoIcon" class="material-symbols-outlined">fitness_center</span>`;
+        }
+    }
+
+    function aplicarApariencia(cfg) {
+        const a = Object.assign({}, APARIENCIA_DEFECTO, cfg || {});
+        state.apariencia = a;
+
+        // Tema y paleta de color (con contraste automático para el texto)
+        aplicarTema(a.Tema);
+        const oscuro = document.documentElement.dataset.theme === 'oscuro';
+        const color = /^#[0-9a-f]{6}$/i.test(String(a.ColorPrincipal || '')) ? String(a.ColorPrincipal).toLowerCase() : '#16a34a';
+        const [r, g, b] = hexARgb(color);
+        const raiz = document.documentElement.style;
+        raiz.setProperty('--verde', color);
+        raiz.setProperty('--verde-rgb', `${r}, ${g}, ${b}`);
+        raiz.setProperty('--verde-oscuro', oscuro ? mezclarColor(color, '#ffffff', 0.45) : mezclarColor(color, '#000000', 0.22));
+        raiz.setProperty('--verde-hover', mezclarColor(color, '#000000', oscuro ? 0.16 : 0.24));
+        raiz.setProperty('--verde-marca-oscuro', mezclarColor(color, '#000000', 0.3));
+        raiz.setProperty('--verde-suave', oscuro ? `rgba(${r}, ${g}, ${b}, 0.16)` : mezclarColor(color, '#ffffff', 0.88));
+        raiz.setProperty('--texto-sobre-verde', textoSobreColor(color));
+        raiz.setProperty('--login-gradiente', `linear-gradient(150deg, ${mezclarColor(color, '#000000', 0.78)} 0%, ${mezclarColor(color, '#000000', 0.52)} 42%, ${mezclarColor(color, '#000000', 0.18)} 100%)`);
+
+        // Textos e identidad del inicio de sesión
+        setTexto('#loginEtiqueta', a.LoginEtiqueta || APARIENCIA_DEFECTO.LoginEtiqueta);
+        setTexto('#loginTitulo', a.LoginTitulo || APARIENCIA_DEFECTO.LoginTitulo);
+        setTexto('#loginSubtitulo', a.LoginSubtitulo || APARIENCIA_DEFECTO.LoginSubtitulo);
+        setTexto('#loginFormTitulo', a.LoginFormTitulo || APARIENCIA_DEFECTO.LoginFormTitulo);
+        setTexto('#loginFormTexto', a.LoginFormTexto || APARIENCIA_DEFECTO.LoginFormTexto);
+        setTexto('#loginFormLogoText', a.NombreGym || APARIENCIA_DEFECTO.NombreGym);
+        const demo = $('#loginDemo');
+        if (demo) demo.classList.toggle('hidden', String(a.MostrarDemo) === '0');
+
+        // Logo del gimnasio
+        aplicarLogoUI(esImagenDataUrl(a.Logo) ? a.Logo : '');
+
+        // Fondo del panel de inicio de sesión
+        const fondo = document.querySelector('.login-brand-bg');
+        if (fondo) {
+            if (esImagenDataUrl(a.LoginFondo)) fondo.style.backgroundImage = `url("${a.LoginFondo}")`;
+            else if (a.LoginFondo === 'ninguno') fondo.style.backgroundImage = 'none';
+            else fondo.style.backgroundImage = '';
+            const op = Number(a.LoginFondoOpacidad);
+            fondo.style.opacity = String(Number.isFinite(op) ? Math.min(100, Math.max(0, op)) / 100 : 0.28);
+        }
+
+        // Cache local: pinta la apariencia al instante en la próxima carga
+        try {
+            const cache = {};
+            for (const clave of CLAVES_APARIENCIA) cache[clave] = a[clave];
+            localStorage.setItem('gymmate_apariencia', JSON.stringify(cache));
+        } catch (e) { /* sin almacenamiento local */ }
+    }
+
+    async function cargarApariencia() {
+        try {
+            const data = await api('/api/apariencia', { silenciar401: true });
+            aplicarApariencia((data && data.data) || {});
+        } catch (err) {
+            /* se conserva la apariencia aplicada desde la cache local */
+        }
+    }
+
     // ---------------- Sesión / login ----------------
     function mostrarLogin(aviso) {
         $('#appShell').classList.add('hidden');
         $('#loginScreen').classList.remove('hidden');
+        cargarApariencia();
         const err = $('#loginError');
         if (aviso) {
             err.textContent = aviso;
@@ -338,6 +510,7 @@
 
     async function entrarApp() {
         await cargarConfig();
+        aplicarApariencia(state.cfg || {});
         $('#loginScreen').classList.add('hidden');
         $('#appShell').classList.remove('hidden');
         actualizarPerfilUI();
@@ -705,6 +878,24 @@
 
             // Configuración
             case 'restaurar-plantillas': restaurarPlantillas(); break;
+            case 'restaurar-apariencia': restaurarAparienciaFormulario(); break;
+            case 'subir-logo': { const i = $('#cfgLogoArchivo'); if (i) i.click(); break; }
+            case 'quitar-logo':
+                state.aparienciaEdicion = state.aparienciaEdicion || {};
+                state.aparienciaEdicion.logo = '';
+                vistaPreviaApariencia();
+                break;
+            case 'subir-fondo': { const i = $('#cfgFondoArchivo'); if (i) i.click(); break; }
+            case 'usar-fondo-default':
+                state.aparienciaEdicion = state.aparienciaEdicion || {};
+                state.aparienciaEdicion.fondo = '';
+                vistaPreviaApariencia();
+                break;
+            case 'quitar-fondo':
+                state.aparienciaEdicion = state.aparienciaEdicion || {};
+                state.aparienciaEdicion.fondo = 'ninguno';
+                vistaPreviaApariencia();
+                break;
 
             default: break;
         }
@@ -752,6 +943,21 @@
     document.addEventListener('input', (e) => {
         const t = e.target;
         if (!t || !t.id) return;
+        if (t.id === 'cfgColorPersonalizado') {
+            const radio = document.querySelector('input[name="cfgPaleta"][value="custom"]');
+            if (radio) radio.checked = true;
+            vistaPreviaApariencia();
+            return;
+        }
+        if (['cfgFondoOpacidad', 'cfgLoginEtiqueta', 'cfgLoginTitulo', 'cfgLoginSubtitulo', 'cfgLoginFormTitulo', 'cfgLoginFormTexto', 'cfgMostrarDemo'].includes(t.id)) {
+            vistaPreviaApariencia();
+            return;
+        }
+        if (t.id === 'cfgNombreGym') {
+            vistaPreviaApariencia();
+            actualizarPreviewsPlantillas();
+            return;
+        }
         switch (t.id) {
             case 'sociosBuscar':
                 state.sociosFiltro.buscar = t.value;
@@ -771,7 +977,6 @@
             case 'plantillaPorVencer':
             case 'plantillaVencido':
             case 'plantillaAdmin':
-            case 'cfgNombreGym':
                 actualizarPreviewsPlantillas();
                 break;
             default: break;
@@ -780,7 +985,25 @@
 
     document.addEventListener('change', (e) => {
         const t = e.target;
-        if (!t || !t.id) return;
+        if (!t) return;
+        if (t.name === 'cfgTema' || t.name === 'cfgPaleta') { vistaPreviaApariencia(); return; }
+        if (t.id === 'cfgLogoArchivo') {
+            const archivo = t.files && t.files[0];
+            t.value = '';
+            if (archivo) procesarLogo(archivo);
+            return;
+        }
+        if (t.id === 'cfgFondoArchivo') {
+            const archivo = t.files && t.files[0];
+            t.value = '';
+            if (archivo) procesarFondoLogin(archivo);
+            return;
+        }
+        if (t.id === 'cfgMostrarDemo' || t.id === 'cfgFondoOpacidad' || t.id === 'cfgColorPersonalizado') {
+            vistaPreviaApariencia();
+            return;
+        }
+        if (!t.id) return;
         switch (t.id) {
             case 'asistenciaFecha':
                 state.asistenciaFecha = t.value || U.hoyISO();
@@ -2827,19 +3050,363 @@
         toast('Plantillas restauradas. Guarda la configuración para aplicarlas.', 'info');
     }
 
+    // ==================== APARIENCIA (CONFIGURACIÓN) ====================
+    function opcionesTemaHTML(actual) {
+        const opciones = [
+            ['claro', 'light_mode', 'Claro', 'Fondo claro y letras oscuras'],
+            ['oscuro', 'dark_mode', 'Oscuro', 'Fondo oscuro y letras claras'],
+            ['auto', 'brightness_auto', 'Automático', 'Sigue la preferencia del dispositivo']
+        ];
+        return opciones.map(([valor, icono, titulo, desc]) => `
+            <label class="tema-opcion">
+                <input type="radio" name="cfgTema" value="${valor}" ${actual === valor ? 'checked' : ''}>
+                <span class="tema-card">
+                    <span class="material-symbols-outlined">${icono}</span>
+                    <strong>${titulo}</strong>
+                    <small>${desc}</small>
+                </span>
+            </label>`).join('');
+    }
+
+    function paletaOpcionesHTML(actual) {
+        const hex = String(actual || '').toLowerCase();
+        const preset = PALETAS.some(p => p.hex === hex);
+        const custom = preset ? '#16a34a' : (/^#[0-9a-f]{6}$/.test(hex) ? hex : '#16a34a');
+        const items = PALETAS.map(p => `
+            <label class="paleta-opcion" title="${esc(p.nombre)} (${p.hex})">
+                <input type="radio" name="cfgPaleta" value="${p.hex}" ${hex === p.hex ? 'checked' : ''}>
+                <span class="paleta-muestra" style="background:${p.hex};color:${textoSobreColor(p.hex)}">Aa</span>
+                <span class="paleta-nombre">${esc(p.nombre)}</span>
+            </label>`).join('');
+        return `${items}
+            <label class="paleta-opcion paleta-custom" title="Elegir un color personalizado">
+                <input type="radio" name="cfgPaleta" value="custom" ${preset ? '' : 'checked'}>
+                <input type="color" id="cfgColorPersonalizado" value="${custom}" aria-label="Color personalizado">
+                <span class="paleta-nombre">Otro color</span>
+            </label>`;
+    }
+
+    function leerAparienciaFormulario() {
+        const c = state.cfg || {};
+        const form = $('#configForm');
+        if (!form) return Object.assign({}, state.apariencia || APARIENCIA_DEFECTO);
+        const temaSel = form.querySelector('input[name="cfgTema"]:checked');
+        const paletaSel = form.querySelector('input[name="cfgPaleta"]:checked');
+        const colorCustom = $('#cfgColorPersonalizado');
+        let color = '#16a34a';
+        if (paletaSel && paletaSel.value === 'custom') color = (colorCustom && colorCustom.value) || '#16a34a';
+        else if (paletaSel) color = paletaSel.value;
+        const ed = state.aparienciaEdicion || {};
+        const valor = (sel, respaldo) => { const el = $(sel); return el ? el.value.trim() : respaldo; };
+        return Object.assign({}, APARIENCIA_DEFECTO, state.apariencia, {
+            NombreGym: valor('#cfgNombreGym', c.NombreGym || APARIENCIA_DEFECTO.NombreGym) || APARIENCIA_DEFECTO.NombreGym,
+            Tema: temaSel ? temaSel.value : (c.Tema || 'claro'),
+            ColorPrincipal: color,
+            Logo: ed.logo !== undefined ? ed.logo : (c.Logo || ''),
+            LoginFondo: ed.fondo !== undefined ? ed.fondo : (c.LoginFondo || ''),
+            LoginFondoOpacidad: valor('#cfgFondoOpacidad', String(c.LoginFondoOpacidad ?? '28')),
+            LoginEtiqueta: valor('#cfgLoginEtiqueta', c.LoginEtiqueta || ''),
+            LoginTitulo: valor('#cfgLoginTitulo', c.LoginTitulo || ''),
+            LoginSubtitulo: valor('#cfgLoginSubtitulo', c.LoginSubtitulo || ''),
+            LoginFormTitulo: valor('#cfgLoginFormTitulo', c.LoginFormTitulo || ''),
+            LoginFormTexto: valor('#cfgLoginFormTexto', c.LoginFormTexto || ''),
+            MostrarDemo: $('#cfgMostrarDemo') ? ($('#cfgMostrarDemo').checked ? '1' : '0') : String(c.MostrarDemo ?? '1')
+        });
+    }
+
+    function pintarPreviewFondo() {
+        const estado = leerAparienciaFormulario();
+        const bg = $('#cfgFondoPreviewBg');
+        const op = Math.min(100, Math.max(0, Number(estado.LoginFondoOpacidad) || 0));
+        if (bg) {
+            bg.style.opacity = String(op / 100);
+            if (estado.LoginFondo === 'ninguno') {
+                bg.style.backgroundImage = 'none';
+                bg.classList.add('sin-imagen');
+            } else if (esImagenDataUrl(estado.LoginFondo)) {
+                bg.style.backgroundImage = `url("${estado.LoginFondo}")`;
+                bg.classList.remove('sin-imagen');
+            } else {
+                bg.style.backgroundImage = '';
+                bg.classList.remove('sin-imagen');
+            }
+        }
+        const t = $('#cfgFondoPreviewTitulo');
+        if (t) t.textContent = estado.LoginTitulo || APARIENCIA_DEFECTO.LoginTitulo;
+        const s = $('#cfgFondoPreviewSubtitulo');
+        if (s) s.textContent = estado.LoginSubtitulo || APARIENCIA_DEFECTO.LoginSubtitulo;
+        const e = $('#cfgFondoPreviewEtiqueta');
+        if (e) e.textContent = estado.LoginEtiqueta || APARIENCIA_DEFECTO.LoginEtiqueta;
+        const v = $('#cfgFondoOpacidadValor');
+        if (v) v.textContent = op + '%';
+    }
+
+    function vistaPreviaApariencia() {
+        if (!$('#configForm')) return;
+        const prev = leerAparienciaFormulario();
+        aplicarApariencia(prev);
+        const topbarGym = $('#topbarGym');
+        if (topbarGym) topbarGym.textContent = prev.NombreGym || 'GYMMATE';
+        const preview = $('#cfgLogoPreview');
+        if (preview) {
+            const logo = esImagenDataUrl(prev.Logo) ? prev.Logo : '';
+            preview.classList.toggle('con-logo', !!logo);
+            preview.innerHTML = logo
+                ? `<img src="${logo}" alt="Vista previa del logo">`
+                : `<span class="material-symbols-outlined">fitness_center</span>`;
+        }
+        const btnQuitar = document.querySelector('#configForm [data-action="quitar-logo"]');
+        if (btnQuitar) btnQuitar.disabled = !esImagenDataUrl(prev.Logo);
+        pintarPreviewFondo();
+    }
+
+    function restaurarAparienciaFormulario() {
+        const form = $('#configForm');
+        if (!form) return;
+        const d = APARIENCIA_DEFECTO;
+        state.aparienciaEdicion = { logo: '', fondo: '' };
+        const setRadio = (name, value) => { const r = form.querySelector(`input[name="${name}"][value="${value}"]`); if (r) r.checked = true; };
+        const setVal = (sel, value) => { const el = $(sel); if (el) el.value = value; };
+        setRadio('cfgTema', d.Tema);
+        setRadio('cfgPaleta', d.ColorPrincipal);
+        setVal('#cfgColorPersonalizado', d.ColorPrincipal);
+        setVal('#cfgLoginEtiqueta', d.LoginEtiqueta);
+        setVal('#cfgLoginTitulo', d.LoginTitulo);
+        setVal('#cfgLoginSubtitulo', d.LoginSubtitulo);
+        setVal('#cfgLoginFormTitulo', d.LoginFormTitulo);
+        setVal('#cfgLoginFormTexto', d.LoginFormTexto);
+        setVal('#cfgFondoOpacidad', d.LoginFondoOpacidad);
+        const demo = $('#cfgMostrarDemo');
+        if (demo) demo.checked = d.MostrarDemo === '1';
+        vistaPreviaApariencia();
+        toast('Apariencia restablecida. Guarda la configuración para aplicarla.', 'info');
+    }
+
+    function validarArchivoImagen(file) {
+        if (!file) return 'Selecciona una imagen.';
+        if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) return 'Usa una imagen PNG, JPG o WebP.';
+        if (file.size > 12 * 1024 * 1024) return 'La imagen es demasiado grande (máximo 12 MB).';
+        return '';
+    }
+
+    function leerArchivoComoDataUrl(file) {
+        return new Promise((resolve, reject) => {
+            const lector = new FileReader();
+            lector.onload = () => resolve(String(lector.result || ''));
+            lector.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+            lector.readAsDataURL(file);
+        });
+    }
+
+    function cargarImagen(dataUrl) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('La imagen no es válida.'));
+            img.src = dataUrl;
+        });
+    }
+
+    function dibujarEnCanvas(img, maxLado) {
+        const anchoOriginal = img.naturalWidth || img.width || 1;
+        const altoOriginal = img.naturalHeight || img.height || 1;
+        const escala = Math.min(1, maxLado / Math.max(anchoOriginal, altoOriginal));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(anchoOriginal * escala));
+        canvas.height = Math.max(1, Math.round(altoOriginal * escala));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return canvas;
+    }
+
+    async function procesarLogo(file) {
+        const err = validarArchivoImagen(file);
+        if (err) { toast(err, 'error'); return; }
+        try {
+            const original = await leerArchivoComoDataUrl(file);
+            const img = await cargarImagen(original);
+            // PNG con transparencia a 256 px
+            const anchoOriginal = img.naturalWidth || img.width || 1;
+            const altoOriginal = img.naturalHeight || img.height || 1;
+            const escala = Math.min(1, 256 / Math.max(anchoOriginal, altoOriginal));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(anchoOriginal * escala));
+            canvas.height = Math.max(1, Math.round(altoOriginal * escala));
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            let dataUrl = canvas.toDataURL('image/png');
+            const MAX = 320000;
+            if (dataUrl.length > MAX) {
+                // Si pesa demasiado, se optimiza en JPG con fondo blanco
+                for (const dim of [256, 192, 128]) {
+                    const c = dibujarEnCanvas(img, dim);
+                    for (const q of [0.9, 0.8, 0.7, 0.55]) {
+                        dataUrl = c.toDataURL('image/jpeg', q);
+                        if (dataUrl.length <= MAX) break;
+                    }
+                    if (dataUrl.length <= MAX) break;
+                }
+            }
+            if (dataUrl.length > MAX) {
+                toast('No se pudo optimizar el logo. Prueba con una imagen más pequeña.', 'error');
+                return;
+            }
+            state.aparienciaEdicion.logo = dataUrl;
+            vistaPreviaApariencia();
+            toast('Logo listo. Guarda la configuración para aplicarlo.', 'info');
+        } catch (e) {
+            toast(e.message || 'No se pudo procesar el logo.', 'error');
+        }
+    }
+
+    async function procesarFondoLogin(file) {
+        const err = validarArchivoImagen(file);
+        if (err) { toast(err, 'error'); return; }
+        try {
+            const original = await leerArchivoComoDataUrl(file);
+            const img = await cargarImagen(original);
+            const MAX = 750000;
+            let dataUrl = '';
+            const intentos = [[1600, 0.82], [1600, 0.72], [1280, 0.78], [1280, 0.65], [1024, 0.72], [1024, 0.55], [800, 0.6]];
+            for (const [dim, q] of intentos) {
+                dataUrl = dibujarEnCanvas(img, dim).toDataURL('image/jpeg', q);
+                if (dataUrl.length <= MAX) break;
+            }
+            if (!dataUrl || dataUrl.length > MAX) {
+                toast('La imagen de fondo es demasiado grande. Prueba con una más ligera.', 'error');
+                return;
+            }
+            state.aparienciaEdicion.fondo = dataUrl;
+            vistaPreviaApariencia();
+            toast('Fondo listo. Guarda la configuración para aplicarlo.', 'info');
+        } catch (e) {
+            toast(e.message || 'No se pudo procesar la imagen de fondo.', 'error');
+        }
+    }
+
     async function renderConfiguracion(token) {
         await cargarConfig();
         if (token !== state.vistaToken) return;
+        state.aparienciaEdicion = { logo: undefined, fondo: undefined };
         const c = state.cfg || {};
         const cloud = !!state.whatsappCloud;
         const vars = (html) => `<div class="field-hint mt-1">Variables disponibles: ${html}</div>`;
+        const logoInicial = esImagenDataUrl(c.Logo) ? c.Logo : '';
+        const opacidadInicial = Math.min(100, Math.max(0, Number(c.LoginFondoOpacidad ?? 28) || 0));
 
         $('#viewRoot').innerHTML = `
             <div class="page-head">
-                <div><h1>Configuración</h1><p>Datos del gimnasio, avisos por WhatsApp y plantillas de mensajes.</p></div>
+                <div><h1>Configuración</h1><p>Apariencia, datos del gimnasio, avisos por WhatsApp y plantillas de mensajes.</p></div>
             </div>
             <form id="configForm" novalidate>
                 <div class="config-grid">
+                    <section class="card config-seccion config-apariencia">
+                        <div class="config-seccion-head">
+                            <div>
+                                <h3><span class="material-symbols-outlined">palette</span>Apariencia del sistema</h3>
+                                <p>Personaliza el tema, los colores, el logo, el fondo y los textos del inicio de sesión. Se aplica a todo el sistema.</p>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-ghost" data-action="restaurar-apariencia"><span class="material-symbols-outlined">restart_alt</span>Restaurar apariencia</button>
+                        </div>
+
+                        <div class="apariencia-grupo">
+                            <h4><span class="material-symbols-outlined">contrast</span>Tema de la interfaz</h4>
+                            <div class="tema-opciones" role="radiogroup" aria-label="Tema de la interfaz">
+                                ${opcionesTemaHTML(['claro', 'oscuro', 'auto'].includes(c.Tema) ? c.Tema : 'claro')}
+                            </div>
+                        </div>
+
+                        <div class="apariencia-grupo">
+                            <h4><span class="material-symbols-outlined">colors</span>Color principal</h4>
+                            <p class="apariencia-ayuda">Elige una paleta que combine con las letras de botones, enlaces y menús. El color del texto se ajusta automáticamente para mantener el contraste.</p>
+                            <div class="paleta-grid" role="radiogroup" aria-label="Color principal">
+                                ${paletaOpcionesHTML(c.ColorPrincipal || APARIENCIA_DEFECTO.ColorPrincipal)}
+                            </div>
+                        </div>
+
+                        <div class="apariencia-grupo">
+                            <h4><span class="material-symbols-outlined">branding_watermark</span>Logo del gimnasio</h4>
+                            <p class="apariencia-ayuda">Se muestra en el inicio de sesión, en la barra superior y como ícono de la pestaña. Si no subes uno, se usa el ícono de GYMMATE. El nombre del gimnasio se edita abajo, en "Datos del gimnasio".</p>
+                            <div class="logo-editor">
+                                <div id="cfgLogoPreview" class="logo-preview ${logoInicial ? 'con-logo' : ''}">
+                                    ${logoInicial ? `<img src="${logoInicial}" alt="Vista previa del logo">` : `<span class="material-symbols-outlined">fitness_center</span>`}
+                                </div>
+                                <div class="logo-acciones">
+                                    <input type="file" id="cfgLogoArchivo" class="hidden" accept="image/png,image/jpeg,image/webp">
+                                    <button type="button" class="btn btn-sm btn-outline" data-action="subir-logo"><span class="material-symbols-outlined">upload</span>Subir logo</button>
+                                    <button type="button" class="btn btn-sm btn-ghost" data-action="quitar-logo" ${logoInicial ? '' : 'disabled'}><span class="material-symbols-outlined">delete</span>Quitar logo</button>
+                                    <small>PNG, JPG o WebP. Se ajusta automáticamente a 256 px (máx. 240 KB).</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="apariencia-grupo">
+                            <h4><span class="material-symbols-outlined">wallpaper</span>Fondo del inicio de sesión</h4>
+                            <p class="apariencia-ayuda">Cambia la imagen del panel izquierdo de la pantalla de inicio de sesión y ajusta su intensidad.</p>
+                            <div class="login-fondo-editor">
+                                <div class="login-fondo-preview" aria-hidden="true">
+                                    <div class="lf-bg" id="cfgFondoPreviewBg"></div>
+                                    <div class="lf-contenido">
+                                        <span class="lf-etiqueta" id="cfgFondoPreviewEtiqueta">${esc(c.LoginEtiqueta || APARIENCIA_DEFECTO.LoginEtiqueta)}</span>
+                                        <strong id="cfgFondoPreviewTitulo">${esc(c.LoginTitulo || APARIENCIA_DEFECTO.LoginTitulo)}</strong>
+                                        <small id="cfgFondoPreviewSubtitulo">${esc(c.LoginSubtitulo || APARIENCIA_DEFECTO.LoginSubtitulo)}</small>
+                                    </div>
+                                </div>
+                                <div class="login-fondo-controles">
+                                    <div class="login-fondo-botones">
+                                        <input type="file" id="cfgFondoArchivo" class="hidden" accept="image/png,image/jpeg,image/webp">
+                                        <button type="button" class="btn btn-sm btn-outline" data-action="subir-fondo"><span class="material-symbols-outlined">image</span>Subir imagen</button>
+                                        <button type="button" class="btn btn-sm btn-ghost" data-action="usar-fondo-default"><span class="material-symbols-outlined">restart_alt</span>Imagen por defecto</button>
+                                        <button type="button" class="btn btn-sm btn-ghost" data-action="quitar-fondo"><span class="material-symbols-outlined">hide_image</span>Sin imagen</button>
+                                    </div>
+                                    <label class="slider-field" for="cfgFondoOpacidad">
+                                        <span>Opacidad de la imagen <strong id="cfgFondoOpacidadValor">${opacidadInicial}%</strong></span>
+                                        <input type="range" id="cfgFondoOpacidad" min="0" max="100" step="1" value="${opacidadInicial}">
+                                    </label>
+                                    <small>JPG, PNG o WebP (se ajusta a 1600 px y máx. 550 KB). La vista previa cambia al instante.</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="apariencia-grupo">
+                            <h4><span class="material-symbols-outlined">edit_note</span>Textos del inicio de sesión</h4>
+                            <p class="apariencia-ayuda">Personaliza los mensajes que ven tus socios y el personal antes de entrar. El nombre del gimnasio se toma de "Datos del gimnasio".</p>
+                            <div class="field-row">
+                                <div class="field">
+                                    <label for="cfgLoginEtiqueta">Etiqueta superior</label>
+                                    <input id="cfgLoginEtiqueta" type="text" maxlength="30" value="${esc(c.LoginEtiqueta || '')}" placeholder="${esc(APARIENCIA_DEFECTO.LoginEtiqueta)}">
+                                </div>
+                                <div class="field">
+                                    <label for="cfgLoginTitulo">Título principal</label>
+                                    <input id="cfgLoginTitulo" type="text" maxlength="90" value="${esc(c.LoginTitulo || '')}" placeholder="${esc(APARIENCIA_DEFECTO.LoginTitulo)}">
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label for="cfgLoginSubtitulo">Subtítulo del panel</label>
+                                <input id="cfgLoginSubtitulo" type="text" maxlength="220" value="${esc(c.LoginSubtitulo || '')}" placeholder="${esc(APARIENCIA_DEFECTO.LoginSubtitulo)}">
+                            </div>
+                            <div class="field-row">
+                                <div class="field">
+                                    <label for="cfgLoginFormTitulo">Título del formulario</label>
+                                    <input id="cfgLoginFormTitulo" type="text" maxlength="60" value="${esc(c.LoginFormTitulo || '')}" placeholder="${esc(APARIENCIA_DEFECTO.LoginFormTitulo)}">
+                                </div>
+                                <div class="field">
+                                    <label for="cfgLoginFormTexto">Texto del formulario</label>
+                                    <input id="cfgLoginFormTexto" type="text" maxlength="160" value="${esc(c.LoginFormTexto || '')}" placeholder="${esc(APARIENCIA_DEFECTO.LoginFormTexto)}">
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label class="check-row" for="cfgMostrarDemo">
+                                    <input type="checkbox" id="cfgMostrarDemo" ${c.MostrarDemo === '0' ? '' : 'checked'}>
+                                    <span>Mostrar cuentas de demostración en el inicio de sesión<small>Desactívalo en producción para ocultar las credenciales de prueba (admin, recepción y entrenador).</small></span>
+                                </label>
+                            </div>
+                        </div>
+                    </section>
+
                     <section class="card config-seccion">
                         <h3><span class="material-symbols-outlined">fitness_center</span>Datos del gimnasio</h3>
                         <p>Se usan en el panel, en los mensajes de WhatsApp y en el formato de la moneda.</p>
@@ -2924,7 +3491,9 @@
                     <button type="submit" class="btn btn-primary btn-lg"><span class="material-symbols-outlined">save</span>Guardar configuración</button>
                 </div>
             </form>`;
+        aplicarApariencia(c);
         actualizarPreviewsPlantillas();
+        pintarPreviewFondo();
     }
 
     async function guardarConfiguracion(form) {
@@ -2935,6 +3504,7 @@
             errBox.scrollIntoView({ block: 'nearest' });
         };
         errBox.classList.add('hidden');
+        const apariencia = leerAparienciaFormulario();
         const payload = {
             NombreGym: $('#cfgNombreGym').value.trim(),
             SimboloMoneda: $('#cfgSimbolo').value.trim(),
@@ -2945,7 +3515,18 @@
             AvisoAdminAuto: $('#cfgAvisoAdminAuto').checked,
             PlantillaPorVencer: $('#plantillaPorVencer').value.trim(),
             PlantillaVencido: $('#plantillaVencido').value.trim(),
-            PlantillaAdmin: $('#plantillaAdmin').value.trim()
+            PlantillaAdmin: $('#plantillaAdmin').value.trim(),
+            Tema: apariencia.Tema,
+            ColorPrincipal: apariencia.ColorPrincipal,
+            Logo: apariencia.Logo || '',
+            LoginFondo: apariencia.LoginFondo || '',
+            LoginFondoOpacidad: Number(apariencia.LoginFondoOpacidad),
+            LoginEtiqueta: apariencia.LoginEtiqueta || '',
+            LoginTitulo: apariencia.LoginTitulo || '',
+            LoginSubtitulo: apariencia.LoginSubtitulo || '',
+            LoginFormTitulo: apariencia.LoginFormTitulo || '',
+            LoginFormTexto: apariencia.LoginFormTexto || '',
+            MostrarDemo: apariencia.MostrarDemo === '1'
         };
         if (!payload.NombreGym) return fallo('El nombre del gimnasio es obligatorio.');
         if (!payload.SimboloMoneda) return fallo('El símbolo de moneda es obligatorio.');
@@ -2961,6 +3542,8 @@
                 const data = await api('/api/configuracion', { method: 'PUT', body: payload });
                 state.cfg = data.data;
                 state.whatsappCloud = !!data.whatsappCloud;
+                state.aparienciaEdicion = {};
+                aplicarApariencia(state.cfg);
                 actualizarPerfilUI();
                 toast(data.message || 'Configuración guardada correctamente.', 'ok');
                 await recargarVistaActual();
@@ -2983,6 +3566,25 @@
         configuracion: renderConfiguracion
     };
 
-    restaurarSesion();
+    // Apariencia instantánea desde la cache local (evita parpadeos) y luego
+    // se refresca con los datos guardados en el servidor antes de restaurar la sesión.
+    let cacheApariencia = {};
+    try { cacheApariencia = JSON.parse(localStorage.getItem('gymmate_apariencia') || '{}') || {}; } catch (e) { cacheApariencia = {}; }
+    aplicarApariencia(cacheApariencia);
+    try {
+        if (window.matchMedia) {
+            const mq = window.matchMedia('(prefers-color-scheme: dark)');
+            const alCambiarTema = () => {
+                if (state.apariencia && state.apariencia.Tema === 'auto') aplicarApariencia(state.apariencia);
+            };
+            if (mq.addEventListener) mq.addEventListener('change', alCambiarTema);
+            else if (mq.addListener) mq.addListener(alCambiarTema);
+        }
+    } catch (e) { /* sin matchMedia */ }
+
+    (async function iniciar() {
+        await cargarApariencia();
+        restaurarSesion();
+    })();
 
 })();

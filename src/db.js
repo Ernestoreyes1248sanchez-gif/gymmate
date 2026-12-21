@@ -30,7 +30,19 @@ const CONFIG_POR_DEFECTO = {
     UltimoAvisoAdmin: '',
     PlantillaPorVencer: 'Hola {nombre} 👋 Te saluda {gym}. Tu membresía {plan} vence en {dias} día(s), el {fecha}. ¡Renueva a tiempo y sigue entrenando sin pausas! 💪',
     PlantillaVencido: 'Hola {nombre} 👋 Te saluda {gym}. Tu membresía {plan} venció el {fecha}. Renueva hoy y vuelve a entrenar con nosotros. 💪',
-    PlantillaAdmin: 'Hola 👋 Resumen de {gym} ({fecha}): {por_vencer} socio(s) por vencer y {vencidos} vencido(s).{detalle}'
+    PlantillaAdmin: 'Hola 👋 Resumen de {gym} ({fecha}): {por_vencer} socio(s) por vencer y {vencidos} vencido(s).{detalle}',
+    // Apariencia e identidad visual (editables por el administrador)
+    Tema: 'claro',
+    ColorPrincipal: '#16a34a',
+    Logo: '',
+    LoginFondo: '',
+    LoginFondoOpacidad: '28',
+    LoginEtiqueta: 'GYMMATE',
+    LoginTitulo: 'Tu gimnasio, bien administrado.',
+    LoginSubtitulo: 'Socios, membresías, pagos, asistencia y recordatorios por WhatsApp en un solo lugar.',
+    LoginFormTitulo: 'Bienvenido de nuevo',
+    LoginFormTexto: 'Ingresa con tu cuenta para administrar el gimnasio.',
+    MostrarDemo: '1'
 };
 
 const ESQUEMA = `
