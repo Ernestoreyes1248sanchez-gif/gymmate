@@ -94,6 +94,21 @@ GYMMATE es un sistema de uso exclusivo del **Administrador**. Existe un único r
 
 ---
 
+## Análisis financiero
+
+La sección **Finanzas → Análisis** (y el botón *Ver análisis* del bloque de finanzas del inicio) responde a: ingresos, gastos, ¿hay ganancia o pérdida?, ¿cuánto margen queda?, ¿cómo se reparten los gastos?, ¿cómo va el año frente a los anteriores y mes a mes?
+
+- **Resumen anual:** ingresos, gastos, resultado (ganancia o pérdida), margen (`resultado / ingresos`) y cantidad de movimientos del año elegido. Si no hay ingresos, el margen se muestra como `—`.
+- **Evolución mensual:** gráfico de barras y tabla de los 12 meses (ingresos, gastos, resultado, margen); los meses sin movimientos se atenúan y el mes en curso se resalta cuando el año elegido es el actual.
+- **Gastos por categoría:** reparto porcentual de los gastos activos del año (renta, servicios, planilla, mantenimiento, equipamiento, marketing, otros).
+- **Comparativo por año:** todos los años con actividad (del más reciente al más antiguo) con resultado, margen y variación porcentual de ingresos y gastos frente al año calendario anterior (sin año anterior se muestra `—`). El botón *Ver año* cambia el análisis a ese año.
+- **Movimientos:** pagos e ingresos activos (**Ingreso / EN**) y gastos activos (**Gasto / SA**) del rango de fechas, ordenados por fecha descendente (a igual fecha, primero los ingresos). Filtros: rango (todo el año, enero–junio, julio–diciembre o fechas libres), tipo, categoría de gasto (filtra solo gastos) y búsqueda sin distinción de mayúsculas ni acentos.
+- **Exportar CSV:** descarga los movimientos filtrados (fecha, tipo, naturaleza EN/SA, descripción, categoría o plan, detalle, socio, notas y monto).
+
+Los anulados nunca suman. El análisis se calcula en el servidor con datos reales de la base; API: `GET /api/finanzas/analisis` (solo Administrador) con parámetros opcionales `anio`, `desde`, `hasta`, `tipo` (`todos`, `ingreso`, `gasto`), `categoria` y `buscar`. Devuelve `resumen`, `mensual`, `comparativo`, `categorias`, `categoriasDisponibles`, `anios`, `rango`, `movimientos` (hasta 1000, con aviso `movimientosTruncados`) y `totalesMovimientos`. Un `anio` inválido vuelve al año actual; si `desde` es posterior a `hasta`, se intercambian.
+
+---
+
 ## Recordatorios por WhatsApp
 
 Al arrancar (y luego cada 30 minutos) el servidor revisa los socios **por vencer** (dentro de los `DiasAviso` configurados) y **vencidos**, y crea un recordatorio por socio y vencimiento (sin duplicados). También se puede lanzar a mano con **Generar ahora** o desde `POST /api/recordatorios/generar`.
@@ -201,10 +216,10 @@ La apariencia se sirve antes de iniciar sesión mediante el endpoint público `G
 npm test
 ```
 
-Se ejecutan **31 pruebas** con `node --test`:
+Se ejecutan **34 pruebas** con `node --test`:
 
-- `tests/utils.test.js`: utilidades puras (formatos de número, fechas, teléfonos, plantillas, cálculo de renovación, CSV, etc.).
-- `tests/api.test.js`: integración real contra el servidor Express con una base SQLite temporal (login solo Administrador, migración de roles, roles, dashboard, socios, planes, pagos, gastos, asistencias, recordatorios, usuarios, configuración, apariencia y contraseña, y SPA).
+- `tests/utils.test.js`: utilidades puras (formatos de número, fechas, teléfonos, plantillas, cálculo de renovación, resultado y variación porcentual, CSV, etc.).
+- `tests/api.test.js`: integración real contra el servidor Express con una base SQLite temporal (login solo Administrador, migración de roles, roles, dashboard, socios, planes, pagos, gastos, **análisis financiero** —resumen anual, 12 meses, categorías, comparativo entre años, filtros, rangos, año vacío y parámetros inválidos—, asistencias, recordatorios, usuarios, configuración, apariencia y contraseña, y SPA).
 
 Las pruebas no tocan la base real: usan un archivo temporal que se elimina al terminar.
 

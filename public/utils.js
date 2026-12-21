@@ -273,6 +273,27 @@
         return { base: base, periodoDesde: periodoDesde, nuevoVencimiento: sumarDias(base, duracion) };
     }
 
+    // ---------------- Finanzas ----------------
+
+    // Resultado y margen de un periodo. margen = resultado / ingresos * 100.
+    // Si no hay ingresos, el margen es 0 (evita division por cero).
+    function calcularResultado(ingresos, gastos) {
+        const ing = redondear2(Number(ingresos) || 0);
+        const gas = redondear2(Number(gastos) || 0);
+        const resultado = redondear2(ing - gas);
+        const margen = ing > 0 ? redondear2((resultado / ing) * 100) : 0;
+        return { ingresos: ing, gastos: gas, resultado: resultado, margen: margen, esPerdida: resultado < 0 };
+    }
+
+    // Variacion porcentual de 'actual' frente a 'anterior'.
+    // Devuelve null cuando no hay base de comparacion (anterior = 0 y actual != 0).
+    function variacionPorcentual(actual, anterior) {
+        const a = Number(actual) || 0;
+        const b = Number(anterior) || 0;
+        if (b === 0) return a === 0 ? 0 : null;
+        return redondear2(((a - b) / Math.abs(b)) * 100);
+    }
+
     // ---------------- CSV ----------------
 
     function celdaCSV(valor) {
@@ -323,6 +344,8 @@
         estadoMembresia: estadoMembresia,
         textoDiasRestantes: textoDiasRestantes,
         calcularRenovacion: calcularRenovacion,
+        calcularResultado: calcularResultado,
+        variacionPorcentual: variacionPorcentual,
         generarCSV: generarCSV
     };
 });

@@ -1087,6 +1087,238 @@ function crearServidor(dbExterna) {
         }
     });
 
+    // ==================== ANÁLISIS FINANCIERO ====================
+    // Resumen anual (ingresos, gastos, ganancia/pérdida y margen), serie de 12 meses,
+    // comparativo entre años, gastos por categoría y movimientos filtrables.
+    app.get('/api/finanzas/analisis', requiereRol('Administrador'), (req, res) => {
+        try {
+            const cfg = leerConfig(db);
+            const hoy = GymUtils.hoyISO();
+            const anioActual = Number(hoy.slice(0, 4));
+            const anioPedido = aEntero(req.query.anio);
+            const anio = anioPedido && anioPedido >= 2000 && anioPedido <= 2100 ? anioPedido : anioActual;
+
+            // Totales por año (solo pagos y gastos activos)
+            const porAnio = new Map();
+            const anioDe = (valor) => {
+                const n = Number(valor);
+                return Number.isInteger(n) && n >= 1900 && n <= 2200 ? n : null;
+            };
+            const filaAnio = (a) => {
+                if (!porAnio.has(a)) porAnio.set(a, { ingresos: 0, gastos: 0, cantidadIngresos: 0, cantidadGastos: 0 });
+                return porAnio.get(a);
+            };
+            for (const r of db.prepare(
+                "SELECT substr(FechaPago, 1, 4) AS anio, COALESCE(SUM(Monto), 0) AS total, COUNT(*) AS cantidad FROM Pagos WHERE Anulado = 0 GROUP BY substr(FechaPago, 1, 4)"
+            ).all()) {
+                const a = anioDe(r.anio);
+                if (!a) continue;
+                const reg = filaAnio(a);
+                reg.ingresos = GymUtils.redondear2(reg.ingresos + (Number(r.total) || 0));
+                reg.cantidadIngresos += Number(r.cantidad) || 0;
+            }
+            for (const r of db.prepare(
+                "SELECT substr(Fecha, 1, 4) AS anio, COALESCE(SUM(Monto), 0) AS total, COUNT(*) AS cantidad FROM Gastos WHERE Anulado = 0 GROUP BY substr(Fecha, 1, 4)"
+            ).all()) {
+                const a = anioDe(r.anio);
+                if (!a) continue;
+                const reg = filaAnio(a);
+                reg.gastos = GymUtils.redondear2(reg.gastos + (Number(r.total) || 0));
+                reg.cantidadGastos += Number(r.cantidad) || 0;
+            }
+
+            const aniosSet = new Set(porAnio.keys());
+            aniosSet.add(anioActual);
+            aniosSet.add(anio);
+            const anios = Array.from(aniosSet).sort((x, y) => y - x);
+
+            const comparativo = anios.map(a => {
+                const reg = porAnio.get(a) || { ingresos: 0, gastos: 0, cantidadIngresos: 0, cantidadGastos: 0 };
+                const calc = GymUtils.calcularResultado(reg.ingresos, reg.gastos);
+                return {
+                    anio: a,
+                    ingresos: calc.ingresos,
+                    gastos: calc.gastos,
+                    resultado: calc.resultado,
+                    margen: calc.margen,
+                    esPerdida: calc.esPerdida,
+                    cantidadIngresos: reg.cantidadIngresos,
+                    cantidadGastos: reg.cantidadGastos
+                };
+            });
+            const porAnioMap = new Map(comparativo.map(c => [c.anio, c]));
+            for (const c of comparativo) {
+                const previo = porAnioMap.get(c.anio - 1);
+                c.variacionIngresos = previo ? GymUtils.variacionPorcentual(c.ingresos, previo.ingresos) : null;
+                c.variacionGastos = previo ? GymUtils.variacionPorcentual(c.gastos, previo.gastos) : null;
+            }
+            const resumen = porAnioMap.get(anio);
+
+            // Serie de los 12 meses del año seleccionado
+            const ingMes = new Map();
+            for (const r of db.prepare(
+                "SELECT substr(FechaPago, 6, 2) AS mes, COALESCE(SUM(Monto), 0) AS total, COUNT(*) AS cantidad FROM Pagos WHERE Anulado = 0 AND substr(FechaPago, 1, 4) = ? GROUP BY substr(FechaPago, 6, 2)"
+            ).all(String(anio))) {
+                ingMes.set(Number(r.mes), { total: Number(r.total) || 0, cantidad: Number(r.cantidad) || 0 });
+            }
+            const gasMes = new Map();
+            for (const r of db.prepare(
+                "SELECT substr(Fecha, 6, 2) AS mes, COALESCE(SUM(Monto), 0) AS total, COUNT(*) AS cantidad FROM Gastos WHERE Anulado = 0 AND substr(Fecha, 1, 4) = ? GROUP BY substr(Fecha, 6, 2)"
+            ).all(String(anio))) {
+                gasMes.set(Number(r.mes), { total: Number(r.total) || 0, cantidad: Number(r.cantidad) || 0 });
+            }
+            const mensual = [];
+            for (let m = 1; m <= 12; m++) {
+                const im = ingMes.get(m) || { total: 0, cantidad: 0 };
+                const gm = gasMes.get(m) || { total: 0, cantidad: 0 };
+                const calc = GymUtils.calcularResultado(im.total, gm.total);
+                mensual.push({
+                    mes: m,
+                    periodo: `${anio}-${String(m).padStart(2, '0')}`,
+                    etiqueta: GymUtils.MESES_CORTOS[m - 1],
+                    nombre: GymUtils.nombreMesLargo(m),
+                    ingresos: calc.ingresos,
+                    gastos: calc.gastos,
+                    resultado: calc.resultado,
+                    margen: calc.margen,
+                    esPerdida: calc.esPerdida,
+                    cantidadIngresos: im.cantidad,
+                    cantidadGastos: gm.cantidad
+                });
+            }
+
+            // Gastos del año por categoría
+            const categorias = db.prepare(`
+                SELECT COALESCE(NULLIF(TRIM(Categoria), ''), 'Otros') AS categoria,
+                       COALESCE(SUM(Monto), 0) AS total, COUNT(*) AS cantidad
+                FROM Gastos
+                WHERE Anulado = 0 AND substr(Fecha, 1, 4) = ?
+                GROUP BY COALESCE(NULLIF(TRIM(Categoria), ''), 'Otros')
+                ORDER BY total DESC, categoria ASC
+            `).all(String(anio)).map(c => {
+                const total = GymUtils.redondear2(Number(c.total) || 0);
+                return {
+                    categoria: String(c.categoria),
+                    total,
+                    cantidad: Number(c.cantidad) || 0,
+                    porcentaje: resumen.gastos > 0 ? GymUtils.redondear2((total / resumen.gastos) * 100) : 0
+                };
+            });
+
+            // Categorías disponibles para el filtro de movimientos
+            const catsSet = new Set(CATEGORIAS_GASTO);
+            for (const r of db.prepare(
+                "SELECT DISTINCT COALESCE(NULLIF(TRIM(Categoria), ''), 'Otros') AS categoria FROM Gastos ORDER BY 1"
+            ).all()) catsSet.add(String(r.categoria));
+            const categoriasDisponibles = Array.from(catsSet);
+
+            // Movimientos activos del rango (por defecto, el año seleccionado)
+            const anioDesde = `${anio}-01-01`;
+            const anioHasta = `${anio}-12-31`;
+            const desdePedido = req.query.desde ? GymUtils.normalizarFechaISO(req.query.desde) : '';
+            const hastaPedido = req.query.hasta ? GymUtils.normalizarFechaISO(req.query.hasta) : '';
+            let desde = desdePedido || anioDesde;
+            let hasta = hastaPedido || anioHasta;
+            if (desde > hasta) { const tmp = desde; desde = hasta; hasta = tmp; }
+
+            let movimientos = db.prepare(`
+                SELECT pg.Id AS Id, 'Ingreso' AS Tipo, 'EN' AS Naturaleza, pg.FechaPago AS Fecha,
+                       pg.Monto AS Monto, pg.Concepto AS Descripcion,
+                       COALESCE(p.Nombre, '') AS Categoria, pg.Metodo AS Detalle,
+                       s.Nombre AS SocioNombre, pg.Notas AS Notas
+                FROM Pagos pg
+                LEFT JOIN Socios s ON s.Id = pg.IdSocio
+                LEFT JOIN Planes p ON p.Id = pg.IdPlan
+                WHERE pg.Anulado = 0 AND pg.FechaPago >= ? AND pg.FechaPago <= ?
+            `).all(desde, hasta).map(r => Object.assign({}, r, { Monto: GymUtils.redondear2(Number(r.Monto) || 0) }));
+
+            const gastosRango = db.prepare(`
+                SELECT g.Id AS Id, 'Gasto' AS Tipo, 'SA' AS Naturaleza, g.Fecha AS Fecha,
+                       g.Monto AS Monto, g.Descripcion AS Descripcion,
+                       COALESCE(NULLIF(TRIM(g.Categoria), ''), 'Otros') AS Categoria, '' AS Detalle,
+                       NULL AS SocioNombre, g.Notas AS Notas
+                FROM Gastos g
+                WHERE g.Anulado = 0 AND g.Fecha >= ? AND g.Fecha <= ?
+            `).all(desde, hasta).map(r => Object.assign({}, r, { Monto: GymUtils.redondear2(Number(r.Monto) || 0) }));
+            movimientos = movimientos.concat(gastosRango);
+
+            const tipoFiltro = String(req.query.tipo || 'todos').toLowerCase();
+            const tipo = ['ingreso', 'ingresos'].includes(tipoFiltro) ? 'ingreso'
+                : ['gasto', 'gastos'].includes(tipoFiltro) ? 'gasto' : 'todos';
+            const categoriaFiltro = GymUtils.normalizarTexto(req.query.categoria || '');
+            const buscar = GymUtils.normalizarTexto(req.query.buscar || '');
+            // Filtrar por categoría de gasto implica mostrar solo gastos, aunque se pida tipo=ingreso.
+            const tipoEfectivo = categoriaFiltro && tipo === 'ingreso' ? 'gasto' : tipo;
+            if (tipoEfectivo === 'ingreso') {
+                movimientos = movimientos.filter(m => m.Tipo === 'Ingreso');
+            } else if (tipoEfectivo === 'gasto') {
+                movimientos = movimientos.filter(m => m.Tipo === 'Gasto');
+            }
+            if (categoriaFiltro) {
+                movimientos = movimientos.filter(m => GymUtils.normalizarTexto(m.Categoria) === categoriaFiltro);
+            }
+            if (buscar) {
+                movimientos = movimientos.filter(m => GymUtils.normalizarTexto(
+                    [m.Descripcion, m.Categoria, m.Detalle, m.SocioNombre, m.Notas, m.Tipo, m.Fecha].join(' ')
+                ).includes(buscar));
+            }
+            movimientos.sort((a, b) => {
+                if (a.Fecha !== b.Fecha) return b.Fecha > a.Fecha ? 1 : -1;
+                if (a.Tipo !== b.Tipo) return a.Tipo === 'Ingreso' ? -1 : 1;
+                return Number(b.Id) - Number(a.Id);
+            });
+
+            let totIngresos = 0;
+            let totGastos = 0;
+            let cantIngresos = 0;
+            let cantGastos = 0;
+            for (const m of movimientos) {
+                if (m.Tipo === 'Ingreso') { totIngresos += m.Monto; cantIngresos++; }
+                else { totGastos += m.Monto; cantGastos++; }
+            }
+            const totalesMovimientos = {
+                ingresos: GymUtils.redondear2(totIngresos),
+                gastos: GymUtils.redondear2(totGastos),
+                resultado: GymUtils.redondear2(totIngresos - totGastos),
+                cantidadIngresos: cantIngresos,
+                cantidadGastos: cantGastos,
+                cantidad: movimientos.length
+            };
+            const MAX_MOVIMIENTOS = 1000;
+            const movimientosTotal = movimientos.length;
+            if (movimientos.length > MAX_MOVIMIENTOS) movimientos = movimientos.slice(0, MAX_MOVIMIENTOS);
+
+            res.json({
+                success: true,
+                data: {
+                    fecha: hoy,
+                    anio,
+                    anioActual,
+                    esAnioActual: anio === anioActual,
+                    anios,
+                    moneda: { simbolo: cfg.SimboloMoneda, codigo: cfg.Moneda },
+                    rango: { desde, hasta },
+                    filtros: {
+                        tipo: tipoEfectivo,
+                        categoria: limpiarTexto(req.query.categoria, 60),
+                        buscar: limpiarTexto(req.query.buscar, 120)
+                    },
+                    resumen,
+                    mensual,
+                    comparativo,
+                    categorias,
+                    categoriasDisponibles,
+                    movimientos,
+                    totalesMovimientos,
+                    movimientosTotal,
+                    movimientosTruncados: movimientosTotal > MAX_MOVIMIENTOS
+                }
+            });
+        } catch (err) {
+            return error500(res, err, 'GET /api/finanzas/analisis');
+        }
+    });
+
     // ==================== ASISTENCIA / CHECK-IN ====================
     app.get('/api/asistencias', (req, res) => {
         try {

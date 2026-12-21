@@ -130,6 +130,38 @@ test('calcularRenovacion suma dias si la membresia sigue vigente', () => {
     assert.equal(U.calcularRenovacion('', 15, '2026-12-20', '2026-12-20').nuevoVencimiento, '2027-01-04');
 });
 
+test('calcularResultado obtiene ganancia, perdida y margen', () => {
+    assert.deepEqual(U.calcularResultado(1500, 750), {
+        ingresos: 1500, gastos: 750, resultado: 750, margen: 50, esPerdida: false
+    });
+    assert.deepEqual(U.calcularResultado(400, 520), {
+        ingresos: 400, gastos: 520, resultado: -120, margen: -30, esPerdida: true
+    });
+    // Sin ingresos no hay margen (evita division por cero).
+    assert.deepEqual(U.calcularResultado(0, 0), {
+        ingresos: 0, gastos: 0, resultado: 0, margen: 0, esPerdida: false
+    });
+    assert.deepEqual(U.calcularResultado(0, 80), {
+        ingresos: 0, gastos: 80, resultado: -80, margen: 0, esPerdida: true
+    });
+    // Redondeo a dos decimales.
+    const r = U.calcularResultado(1000.005, 333.335);
+    assert.equal(r.ingresos, 1000.01);
+    assert.equal(r.resultado, U.redondear2(r.ingresos - r.gastos));
+    assert.equal(U.calcularResultado(100, 100).margen, 0);
+});
+
+test('variacionPorcentual compara contra el periodo anterior', () => {
+    assert.equal(U.variacionPorcentual(1500, 1000), 50);
+    assert.equal(U.variacionPorcentual(750, 500), 50);
+    assert.equal(U.variacionPorcentual(800, 1000), -20);
+    assert.equal(U.variacionPorcentual(0, 1000), -100);
+    // Sin base de comparacion: null si hay datos nuevos; 0 si ambos son cero.
+    assert.equal(U.variacionPorcentual(500, 0), null);
+    assert.equal(U.variacionPorcentual(0, 0), 0);
+    assert.equal(U.variacionPorcentual(333.34, 200), 66.67);
+});
+
 test('generarCSV agrega BOM, escapa celdas y neutraliza formulas', () => {
     const csv = U.generarCSV(
         [

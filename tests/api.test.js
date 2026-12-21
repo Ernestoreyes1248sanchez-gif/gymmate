@@ -414,6 +414,296 @@ test('API GYMMATE', async (t) => {
     });
 
     // ------------------------------------------------------------
+    await t.test('finanzas: analisis anual, mensual, categorias, comparativo y filtros', async () => {
+        const token = ctx.tokens.admin;
+        const anioActual = Number(hoy.slice(0, 4));
+
+        // Requiere sesion
+        assert.equal((await pedir('GET', '/api/finanzas/analisis')).status, 401);
+
+        // ---------- Año actual (datos demo): coherencia interna ----------
+        const actual = await pedir('GET', '/api/finanzas/analisis', { token });
+        assert.equal(actual.status, 200);
+        assert.equal(actual.data.success, true);
+        const a = actual.data.data;
+        assert.equal(a.anio, anioActual);
+        assert.equal(a.anioActual, anioActual);
+        assert.equal(a.esAnioActual, true);
+        assert.ok(Array.isArray(a.anios) && a.anios.includes(anioActual));
+        assert.equal(a.moneda.codigo.length > 0, true);
+        assert.equal(typeof a.moneda.simbolo, 'string');
+        assert.deepEqual(a.filtros, { tipo: 'todos', categoria: '', buscar: '' });
+        assert.deepEqual(a.rango, { desde: `${anioActual}-01-01`, hasta: `${anioActual}-12-31` });
+        assert.ok(Array.isArray(a.categoriasDisponibles) && a.categoriasDisponibles.includes('Renta'));
+
+        // El resumen coincide con la base (solo activos del año)
+        const sqlPagos = "SELECT COALESCE(SUM(Monto), 0) AS t, COUNT(*) AS c FROM Pagos WHERE Anulado = 0 AND substr(FechaPago, 1, 4) = ?";
+        const sqlGastos = "SELECT COALESCE(SUM(Monto), 0) AS t, COUNT(*) AS c FROM Gastos WHERE Anulado = 0 AND substr(Fecha, 1, 4) = ?";
+        const esperadoPagos = db.prepare(sqlPagos).get(String(anioActual));
+        const esperadoGastos = db.prepare(sqlGastos).get(String(anioActual));
+        assert.equal(a.resumen.ingresos, U.redondear2(esperadoPagos.t));
+        assert.equal(a.resumen.gastos, U.redondear2(esperadoGastos.t));
+        assert.equal(a.resumen.cantidadIngresos, esperadoPagos.c);
+        assert.equal(a.resumen.cantidadGastos, esperadoGastos.c);
+        assert.equal(a.resumen.resultado, U.redondear2(a.resumen.ingresos - a.resumen.gastos));
+        assert.equal(a.resumen.esPerdida, a.resumen.resultado < 0);
+        assert.equal(a.resumen.margen, a.resumen.ingresos > 0 ? U.redondear2(a.resumen.resultado / a.resumen.ingresos * 100) : 0);
+
+        // Serie de 12 meses: suma = resumen y cada mes es coherente
+        assert.equal(a.mensual.length, 12);
+        assert.deepEqual(a.mensual.map(m => m.mes), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert.deepEqual(a.mensual.map(m => m.etiqueta), ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']);
+        assert.equal(U.redondear2(a.mensual.reduce((s, m) => s + m.ingresos, 0)), a.resumen.ingresos);
+        assert.equal(U.redondear2(a.mensual.reduce((s, m) => s + m.gastos, 0)), a.resumen.gastos);
+        for (const m of a.mensual) {
+            assert.equal(m.resultado, U.redondear2(m.ingresos - m.gastos));
+            assert.equal(m.esPerdida, m.resultado < 0);
+            assert.equal(m.margen, m.ingresos > 0 ? U.redondear2(m.resultado / m.ingresos * 100) : 0);
+            assert.equal(m.periodo, `${anioActual}-${String(m.mes).padStart(2, '0')}`);
+        }
+
+        // Gastos por categoria: suman el total de gastos y porcentajes coherentes
+        assert.equal(U.redondear2(a.categorias.reduce((s, c) => s + c.total, 0)), a.resumen.gastos);
+        for (const c of a.categorias) {
+            assert.ok(c.categoria && c.cantidad >= 1);
+            assert.equal(c.porcentaje, a.resumen.gastos > 0 ? U.redondear2(c.total / a.resumen.gastos * 100) : 0);
+        }
+        for (let i = 1; i < a.categorias.length; i++) assert.ok(a.categorias[i - 1].total >= a.categorias[i].total);
+
+        // Movimientos del año: orden fecha desc -> Ingreso primero -> Id desc
+        const movs = a.movimientos;
+        assert.ok(movs.length > 0);
+        assert.equal(a.movimientosTruncados, false);
+        assert.equal(a.movimientosTotal, movs.length);
+        assert.equal(a.totalesMovimientos.cantidad, movs.length);
+        for (let i = 1; i < movs.length; i++) {
+            const prev = movs[i - 1], cur = movs[i];
+            assert.ok(prev.Fecha >= cur.Fecha, 'orden por fecha descendente');
+            if (prev.Fecha === cur.Fecha && prev.Tipo !== cur.Tipo) assert.equal(prev.Tipo, 'Ingreso');
+            if (prev.Fecha === cur.Fecha && prev.Tipo === cur.Tipo) assert.ok(Number(prev.Id) > Number(cur.Id));
+        }
+        let ing = 0, gas = 0, cIng = 0, cGas = 0;
+        for (const m of movs) {
+            assert.ok(m.Fecha >= `${anioActual}-01-01` && m.Fecha <= `${anioActual}-12-31`);
+            assert.ok(m.Tipo === 'Ingreso' || m.Tipo === 'Gasto');
+            assert.equal(m.Naturaleza, m.Tipo === 'Ingreso' ? 'EN' : 'SA');
+            assert.equal(typeof m.Monto, 'number');
+            if (m.Tipo === 'Ingreso') { ing += m.Monto; cIng++; } else { gas += m.Monto; cGas++; }
+        }
+        assert.equal(a.totalesMovimientos.ingresos, U.redondear2(ing));
+        assert.equal(a.totalesMovimientos.gastos, U.redondear2(gas));
+        assert.equal(a.totalesMovimientos.resultado, U.redondear2(ing - gas));
+        assert.equal(a.totalesMovimientos.cantidadIngresos, cIng);
+        assert.equal(a.totalesMovimientos.cantidadGastos, cGas);
+
+        // Comparativo: orden descendente y variaciones calculadas contra el año calendario anterior
+        const comp = a.comparativo;
+        for (let i = 1; i < comp.length; i++) assert.ok(Number(comp[i - 1].anio) > Number(comp[i].anio));
+        for (const c of comp) {
+            assert.equal(c.resultado, U.redondear2(c.ingresos - c.gastos));
+            assert.equal(c.esPerdida, c.resultado < 0);
+            const previo = comp.find(x => Number(x.anio) === Number(c.anio) - 1);
+            if (!previo) {
+                assert.equal(c.variacionIngresos, null);
+                assert.equal(c.variacionGastos, null);
+            } else {
+                assert.equal(c.variacionIngresos, U.variacionPorcentual(c.ingresos, previo.ingresos));
+                assert.equal(c.variacionGastos, U.variacionPorcentual(c.gastos, previo.gastos));
+            }
+        }
+
+        // ---------- Años anteriores deterministas (2022 y 2023) ----------
+        db.prepare("INSERT INTO Socios (Nombre, DUI, FechaInscripcion, Activo) VALUES ('Socio Analisis', '09999999-9', '2022-01-02', 1)").run();
+        const idSocioAn = Number(db.prepare("SELECT Id FROM Socios WHERE Nombre = 'Socio Analisis'").get().Id);
+        const insPago = db.prepare('INSERT INTO Pagos (IdSocio, Concepto, Monto, Metodo, FechaPago, Anulado) VALUES (?, ?, ?, ?, ?, ?)');
+        const insGasto = db.prepare('INSERT INTO Gastos (Descripcion, Categoria, Monto, Fecha, Anulado) VALUES (?, ?, ?, ?, ?)');
+        // 2022: ingresos 1000; gastos 400 (Renta) + 100 (Servicios). Los anulados no cuentan.
+        insPago.run(idSocioAn, 'Membresia', 1000, 'Efectivo', '2022-03-10', 0);
+        insGasto.run('Renta local 2022', 'Renta', 400, '2022-04-05', 0);
+        insGasto.run('Luz 2022', 'Servicios', 100, '2022-04-06', 0);
+        insPago.run(idSocioAn, 'Membresia anulada 2022', 999, 'Efectivo', '2022-05-10', 1);
+        insGasto.run('Marketing anulado 2022', 'Marketing', 555, '2022-05-11', 1);
+        // 2023: ingresos 1500 (1000 + 500); gastos 500 (Renta) + 250 (Planilla).
+        insPago.run(idSocioAn, 'Membresia', 1000, 'Efectivo', '2023-02-10', 0);
+        insPago.run(idSocioAn, 'Inscripcion', 500, 'Tarjeta', '2023-02-11', 0);
+        insGasto.run('Renta local 2023', 'Renta', 500, '2023-03-05', 0);
+        insGasto.run('Planilla 2023', 'Planilla', 250, '2023-03-06', 0);
+
+        const r23 = await pedir('GET', '/api/finanzas/analisis?anio=2023', { token });
+        assert.equal(r23.status, 200);
+        const d = r23.data.data;
+        assert.equal(d.anio, 2023);
+        assert.equal(d.esAnioActual, false);
+
+        // Resumen 2023
+        assert.equal(d.resumen.ingresos, 1500);
+        assert.equal(d.resumen.gastos, 750);
+        assert.equal(d.resumen.resultado, 750);
+        assert.equal(d.resumen.margen, 50);
+        assert.equal(d.resumen.esPerdida, false);
+        assert.equal(d.resumen.cantidadIngresos, 2);
+        assert.equal(d.resumen.cantidadGastos, 2);
+
+        // Mensual 2023
+        assert.equal(d.mensual[0].ingresos, 0);
+        assert.equal(d.mensual[1].periodo, '2023-02');
+        assert.equal(d.mensual[1].ingresos, 1500);
+        assert.equal(d.mensual[1].resultado, 1500);
+        assert.equal(d.mensual[1].margen, 100);
+        assert.equal(d.mensual[1].cantidadIngresos, 2);
+        assert.equal(d.mensual[2].nombre, 'marzo');
+        assert.equal(d.mensual[2].gastos, 750);
+        assert.equal(d.mensual[2].resultado, -750);
+        assert.equal(d.mensual[2].margen, 0);
+        assert.equal(d.mensual[2].esPerdida, true);
+        assert.equal(d.mensual[2].cantidadGastos, 2);
+        assert.equal(U.redondear2(d.mensual.reduce((s, m) => s + m.ingresos, 0)), 1500);
+        assert.equal(U.redondear2(d.mensual.reduce((s, m) => s + m.gastos, 0)), 750);
+
+        // Categorias 2023 (solo activos del año, ordenadas por total)
+        assert.deepEqual(d.categorias, [
+            { categoria: 'Renta', total: 500, cantidad: 1, porcentaje: 66.67 },
+            { categoria: 'Planilla', total: 250, cantidad: 1, porcentaje: 33.33 }
+        ]);
+
+        // Comparativo 2022 vs 2023
+        const c23 = d.comparativo.find(c => c.anio === 2023);
+        const c22 = d.comparativo.find(c => c.anio === 2022);
+        assert.ok(c23 && c22);
+        assert.equal(c23.ingresos, 1500);
+        assert.equal(c23.gastos, 750);
+        assert.equal(c23.resultado, 750);
+        assert.equal(c23.variacionIngresos, 50);
+        assert.equal(c23.variacionGastos, 50);
+        assert.equal(c22.ingresos, 1000);
+        assert.equal(c22.gastos, 500);
+        assert.equal(c22.resultado, 500);
+        assert.equal(c22.margen, 50);
+        assert.equal(c22.variacionIngresos, null);
+        assert.equal(c22.variacionGastos, null);
+        assert.ok(d.anios.includes(2023) && d.anios.includes(2022) && d.anios.includes(anioActual));
+
+        // Movimientos 2023: 4 activos ordenados (fecha desc; el mismo dia no hay empate de tipo)
+        assert.equal(d.movimientos.length, 4);
+        assert.equal(d.movimientosTruncados, false);
+        assert.deepEqual(d.movimientos.map(m => [m.Fecha, m.Tipo, m.Naturaleza, m.Monto]), [
+            ['2023-03-06', 'Gasto', 'SA', 250],
+            ['2023-03-05', 'Gasto', 'SA', 500],
+            ['2023-02-11', 'Ingreso', 'EN', 500],
+            ['2023-02-10', 'Ingreso', 'EN', 1000]
+        ]);
+        const movIng = d.movimientos.find(m => m.Tipo === 'Ingreso');
+        assert.equal(movIng.Descripcion, 'Inscripcion');
+        assert.equal(movIng.SocioNombre, 'Socio Analisis');
+        assert.equal(movIng.Detalle, 'Tarjeta');
+        assert.equal(d.movimientos.filter(m => m.Tipo === 'Ingreso')[1].Detalle, 'Efectivo');
+        assert.equal(d.movimientos.find(m => m.Descripcion === 'Renta local 2023').Categoria, 'Renta');
+        assert.deepEqual(d.totalesMovimientos, {
+            ingresos: 1500, gastos: 750, resultado: 750,
+            cantidadIngresos: 2, cantidadGastos: 2, cantidad: 4
+        });
+
+        // ---------- Filtros de movimientos (no alteran el resumen anual) ----------
+        const soloIngresos = (await pedir('GET', '/api/finanzas/analisis?anio=2023&tipo=ingreso', { token })).data.data;
+        assert.equal(soloIngresos.movimientos.length, 2);
+        assert.ok(soloIngresos.movimientos.every(m => m.Tipo === 'Ingreso'));
+        assert.equal(soloIngresos.totalesMovimientos.gastos, 0);
+        assert.equal(soloIngresos.totalesMovimientos.ingresos, 1500);
+        assert.equal(soloIngresos.filtros.tipo, 'ingreso');
+        assert.equal(soloIngresos.resumen.gastos, 750);
+
+        const soloGastos = (await pedir('GET', '/api/finanzas/analisis?anio=2023&tipo=gastos', { token })).data.data;
+        assert.equal(soloGastos.movimientos.length, 2);
+        assert.ok(soloGastos.movimientos.every(m => m.Tipo === 'Gasto'));
+        assert.equal(soloGastos.totalesMovimientos.ingresos, 0);
+        assert.equal(soloGastos.totalesMovimientos.gastos, 750);
+        assert.equal(soloGastos.filtros.tipo, 'gasto');
+
+        // Categoria fuerza solo gastos aunque se pida tipo=ingreso
+        const porCategoria = (await pedir('GET', '/api/finanzas/analisis?anio=2023&tipo=ingreso&categoria=Renta', { token })).data.data;
+        assert.equal(porCategoria.movimientos.length, 1);
+        assert.equal(porCategoria.movimientos[0].Descripcion, 'Renta local 2023');
+        assert.equal(porCategoria.movimientos[0].Tipo, 'Gasto');
+        assert.equal(porCategoria.filtros.categoria, 'Renta');
+        assert.equal(porCategoria.totalesMovimientos.resultado, -500);
+
+        // Busqueda sin acentos ni mayusculas en descripcion, notas, categoria, socio o fecha
+        const busPlanilla = (await pedir('GET', '/api/finanzas/analisis?anio=2023&buscar=PLANILLA', { token })).data.data;
+        assert.equal(busPlanilla.movimientos.length, 1);
+        assert.equal(busPlanilla.movimientos[0].Descripcion, 'Planilla 2023');
+        const busInscripcion = (await pedir('GET', '/api/finanzas/analisis?anio=2023&buscar=inscripcion', { token })).data.data;
+        assert.equal(busInscripcion.movimientos.length, 1);
+        assert.equal(busInscripcion.movimientos[0].Monto, 500);
+        const busSocio = (await pedir('GET', '/api/finanzas/analisis?anio=2023&buscar=socio%20analisis', { token })).data.data;
+        assert.equal(busSocio.movimientos.length, 2);
+        assert.ok(busSocio.movimientos.every(m => m.Tipo === 'Ingreso'));
+        const busFecha = (await pedir('GET', '/api/finanzas/analisis?anio=2023&buscar=2023-03-05', { token })).data.data;
+        assert.equal(busFecha.movimientos.length, 1);
+        assert.equal(busFecha.movimientos[0].Descripcion, 'Renta local 2023');
+        const busNada = (await pedir('GET', '/api/finanzas/analisis?anio=2023&buscar=zzzz', { token })).data.data;
+        assert.equal(busNada.movimientos.length, 0);
+        assert.equal(busNada.totalesMovimientos.cantidad, 0);
+
+        // Rango de fechas: solo afecta a los movimientos; el resumen sigue siendo anual
+        const febrero = (await pedir('GET', '/api/finanzas/analisis?anio=2023&desde=2023-02-01&hasta=2023-02-28', { token })).data.data;
+        assert.deepEqual(febrero.rango, { desde: '2023-02-01', hasta: '2023-02-28' });
+        assert.equal(febrero.resumen.ingresos, 1500);
+        assert.equal(febrero.resumen.gastos, 750);
+        assert.equal(febrero.movimientos.length, 2);
+        assert.ok(febrero.movimientos.every(m => m.Tipo === 'Ingreso'));
+        assert.deepEqual(febrero.totalesMovimientos, {
+            ingresos: 1500, gastos: 0, resultado: 1500,
+            cantidadIngresos: 2, cantidadGastos: 0, cantidad: 2
+        });
+
+        // Rango invertido se corrige solo
+        const invertido = (await pedir('GET', '/api/finanzas/analisis?anio=2023&desde=2023-12-31&hasta=2023-01-01', { token })).data.data;
+        assert.deepEqual(invertido.rango, { desde: '2023-01-01', hasta: '2023-12-31' });
+        assert.equal(invertido.movimientos.length, 4);
+
+        // Combinacion de rango, tipo y busqueda
+        const combo = (await pedir('GET', '/api/finanzas/analisis?anio=2023&tipo=gasto&desde=2023-03-06&hasta=2023-03-31&buscar=planilla', { token })).data.data;
+        assert.equal(combo.movimientos.length, 1);
+        assert.equal(combo.movimientos[0].Monto, 250);
+
+        // ---------- Año vacio (sin pagos ni gastos) ----------
+        const vacio = await pedir('GET', '/api/finanzas/analisis?anio=2019', { token });
+        assert.equal(vacio.status, 200);
+        const v = vacio.data.data;
+        assert.equal(v.anio, 2019);
+        assert.equal(v.esAnioActual, false);
+        assert.ok(v.anios.includes(2019));
+        assert.deepEqual(v.resumen, {
+            anio: 2019, ingresos: 0, gastos: 0, resultado: 0, margen: 0, esPerdida: false,
+            cantidadIngresos: 0, cantidadGastos: 0, variacionIngresos: null, variacionGastos: null
+        });
+        assert.equal(v.mensual.length, 12);
+        assert.ok(v.mensual.every(m => m.ingresos === 0 && m.gastos === 0 && m.resultado === 0 && m.margen === 0 && m.esPerdida === false));
+        assert.deepEqual(v.categorias, []);
+        assert.deepEqual(v.movimientos, []);
+        assert.deepEqual(v.totalesMovimientos, { ingresos: 0, gastos: 0, resultado: 0, cantidadIngresos: 0, cantidadGastos: 0, cantidad: 0 });
+        assert.equal(v.movimientosTruncados, false);
+        const v19 = v.comparativo.find(c => c.anio === 2019);
+        assert.ok(v19);
+        assert.equal(v19.ingresos, 0);
+        assert.equal(v19.variacionIngresos, null);
+
+        // ---------- Parametros invalidos: año no valido vuelve al año actual ----------
+        for (const malo of ['abc', '1800', '99999', '2023.5']) {
+            const r = (await pedir('GET', '/api/finanzas/analisis?anio=' + malo, { token })).data.data;
+            assert.equal(r.anio, anioActual);
+            assert.equal(r.esAnioActual, true);
+        }
+        const tipoMalo = (await pedir('GET', '/api/finanzas/analisis?anio=2023&tipo=otro', { token })).data.data;
+        assert.equal(tipoMalo.filtros.tipo, 'todos');
+        assert.equal(tipoMalo.movimientos.length, 4);
+        // Fechas invalidas se ignoran y quedan las del año
+        const fechasMalas = (await pedir('GET', '/api/finanzas/analisis?anio=2023&desde=no-es-fecha&hasta=31/31/2023', { token })).data.data;
+        assert.deepEqual(fechasMalas.rango, { desde: '2023-01-01', hasta: '2023-12-31' });
+        assert.equal(fechasMalas.movimientos.length, 4);
+    });
+
+    // ------------------------------------------------------------
     await t.test('asistencia: check-in, duplicados, vencidos, inactivos y eliminacion', async () => {
         const ok = await pedir('POST', '/api/asistencias', {
             token: ctx.tokens.admin,

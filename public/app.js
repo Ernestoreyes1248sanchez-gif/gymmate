@@ -22,6 +22,7 @@
         { id: 'asistencia', label: 'Asistencia', icon: 'how_to_reg', grupo: 'Socios y membresías', roles: ROLES_TODAS, desc: 'Check-in diario de socios' },
         { id: 'pagos', label: 'Pagos', icon: 'payments', grupo: 'Finanzas', roles: ROLES_TODAS, desc: 'Ingresos y renovaciones' },
         { id: 'gastos', label: 'Gastos', icon: 'receipt_long', grupo: 'Finanzas', roles: ['Administrador'], desc: 'Salidas de dinero y ganancia' },
+        { id: 'analisis', label: 'Análisis', icon: 'monitoring', grupo: 'Finanzas', roles: ROLES_TODAS, desc: 'Ganancias, pérdidas y comparativas por año' },
         { id: 'recordatorios', label: 'Recordatorios', icon: 'notifications_active', grupo: 'Comunicación', roles: ROLES_STAFF, desc: 'Avisos de vencimiento por WhatsApp' },
         { id: 'usuarios', label: 'Usuarios', icon: 'manage_accounts', grupo: 'Administración', roles: ['Administrador'], desc: 'Cuentas, roles y accesos' },
         { id: 'configuracion', label: 'Configuración', icon: 'settings', grupo: 'Administración', roles: ['Administrador'], desc: 'Gimnasio, WhatsApp y plantillas' }
@@ -95,6 +96,9 @@
         gastosFiltros: { desde: '', hasta: '', rango: 'todo' },
         gastosLista: [],
         gastosCategorias: CATEGORIAS_GASTO_BASE.slice(),
+        analisis: { anio: '', desde: '', hasta: '', rango: '', tipo: 'todos', categoria: '', buscar: '' },
+        analisisData: null,
+        analisisCategorias: CATEGORIAS_GASTO_BASE.slice(),
         asistenciaFecha: U.hoyISO(),
         asistenciaBuscar: '',
         asistenciaData: { asistencias: [], socios: [], fecha: U.hoyISO(), hoy: U.hoyISO() },
@@ -112,7 +116,7 @@
     function dinero(valor) {
         const n = Number(valor) || 0;
         const simbolo = (state.cfg && state.cfg.SimboloMoneda) || '$';
-        return simbolo + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return (n < 0 ? '-' : '') + simbolo + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
     function fmtDinero(valor) { return esc(dinero(valor)); }
     function fmtNumero(n) { return Number(n || 0).toLocaleString('en-US'); }
@@ -858,6 +862,11 @@
             case 'rango-gastos': aplicarRango('gastosFiltros', el.dataset.rango); break;
             case 'anular-gasto': anularGasto(id); break;
 
+            // Análisis financiero
+            case 'analisis-rango': aplicarRangoAnalisis(el.dataset.rango); break;
+            case 'analisis-ver-anio': verAnioAnalisis(el.dataset.anio); break;
+            case 'exportar-analisis': exportarAnalisisCSV(); break;
+
             // Asistencia
             case 'registrar-asistencia': registrarAsistencia(id, el); break;
             case 'eliminar-asistencia': eliminarAsistencia(id); break;
@@ -972,6 +981,10 @@
                 state.pagosFiltros.buscar = t.value;
                 debounce('pagos', cargarPagos, 320);
                 break;
+            case 'analisisBuscar':
+                state.analisis.buscar = t.value;
+                debounce('analisis', cargarAnalisis, 320);
+                break;
             case 'socioDUI':
                 t.value = U.formatearDUI(t.value);
                 break;
@@ -1028,6 +1041,36 @@
                 cargarGastos();
                 break;
             }
+            case 'analisisAnio':
+                cambiarAnioAnalisis(t.value);
+                break;
+            case 'analisisDesde':
+            case 'analisisHasta': {
+                state.analisis.desde = $('#analisisDesde') ? $('#analisisDesde').value : '';
+                state.analisis.hasta = $('#analisisHasta') ? $('#analisisHasta').value : '';
+                state.analisis.rango = '';
+                marcarChipsRangoAnalisis();
+                cargarAnalisis();
+                break;
+            }
+            case 'analisisTipo':
+                state.analisis.tipo = t.value;
+                if (state.analisis.tipo === 'ingreso') {
+                    state.analisis.categoria = '';
+                    const selCat = $('#analisisCategoria');
+                    if (selCat) selCat.value = '';
+                }
+                cargarAnalisis();
+                break;
+            case 'analisisCategoria':
+                state.analisis.categoria = t.value;
+                if (state.analisis.categoria && state.analisis.tipo === 'ingreso') {
+                    state.analisis.tipo = 'gastos';
+                    const selTipo = $('#analisisTipo');
+                    if (selTipo) selTipo.value = 'gastos';
+                }
+                cargarAnalisis();
+                break;
             case 'pagoSocio':
             case 'pagoPlan':
             case 'pagoFecha':
@@ -1244,7 +1287,7 @@
                 'Finanzas del mes',
                 'Ingresos, gastos y ganancia acumulada',
                 `<div class="stat-grid">${cardsFinanzas}</div>`,
-                `<button type="button" class="btn btn-sm btn-outline" data-action="nav" data-vista="pagos">Ver pagos</button>`
+                `<div class="bloque-acciones"><button type="button" class="btn btn-sm btn-outline" data-action="nav" data-vista="pagos">Ver pagos</button><button type="button" class="btn btn-sm btn-outline" data-action="nav" data-vista="analisis"><span class="material-symbols-outlined">monitoring</span>Ver análisis</button></div>`
             ));
         }
 
@@ -2450,6 +2493,350 @@
         }
     }
 
+    // ==================== ANÁLISIS FINANCIERO ====================
+    function capitalizar(texto) {
+        const s = String(texto || '');
+        return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    function fmtPorcentaje(valor) {
+        const v = Number(valor) || 0;
+        const abs = Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+        return (v < 0 ? '-' : '') + abs + ' %';
+    }
+
+    // Variación porcentual frente al año anterior. En ingresos subir es bueno;
+    // en gastos, subir es malo (se invierte el color).
+    function variacionHTML(valor, subeEsBueno) {
+        if (valor === null || valor === undefined) return `<span class="muted" title="Sin año anterior para comparar">—</span>`;
+        const v = Number(valor) || 0;
+        if (v === 0) return `<span class="var-badge var-neutra" title="Sin cambios frente al año anterior">0.0 %</span>`;
+        const sube = v > 0;
+        const buena = sube === !!subeEsBueno;
+        return `<span class="var-badge ${buena ? 'var-buena' : 'var-mala'}" title="${sube ? 'Subió' : 'Bajó'} ${esc(fmtPorcentaje(Math.abs(v)))} frente al año anterior"><span class="material-symbols-outlined">${sube ? 'arrow_upward' : 'arrow_downward'}</span>${esc(fmtPorcentaje(Math.abs(v)))}</span>`;
+    }
+
+    function rangoActivoAnalisis() {
+        const f = state.analisis;
+        return (f.desde || f.hasta) ? f.rango : 'anio';
+    }
+
+    function chipsRangoAnalisisHTML() {
+        const activo = rangoActivoAnalisis();
+        const opciones = [
+            ['anio', 'Todo el año'],
+            ['semestre1', 'Enero–Junio'],
+            ['semestre2', 'Julio–Diciembre']
+        ];
+        return opciones.map(([id, label]) => `<button type="button" class="filtro-chip ${activo === id ? 'active' : ''}" data-action="analisis-rango" data-rango="${id}">${label}</button>`).join('');
+    }
+
+    function marcarChipsRangoAnalisis() {
+        const activo = rangoActivoAnalisis();
+        $$('#analisisRangos .filtro-chip').forEach(b => b.classList.toggle('active', b.dataset.rango === activo));
+    }
+
+    function aplicarRangoAnalisis(rango) {
+        const f = state.analisis;
+        const y = Number(f.anio) || new Date().getFullYear();
+        if (rango === 'semestre1') { f.desde = `${y}-01-01`; f.hasta = `${y}-06-30`; f.rango = 'semestre1'; }
+        else if (rango === 'semestre2') { f.desde = `${y}-07-01`; f.hasta = `${y}-12-31`; f.rango = 'semestre2'; }
+        else { f.desde = ''; f.hasta = ''; f.rango = 'anio'; }
+        const dd = $('#analisisDesde');
+        const dh = $('#analisisHasta');
+        if (dd) dd.value = f.desde;
+        if (dh) dh.value = f.hasta;
+        marcarChipsRangoAnalisis();
+        cargarAnalisis();
+    }
+
+    function cambiarAnioAnalisis(anio) {
+        const f = state.analisis;
+        f.anio = String(anio || f.anio || new Date().getFullYear());
+        f.desde = ''; f.hasta = ''; f.rango = 'anio';
+        const dd = $('#analisisDesde');
+        const dh = $('#analisisHasta');
+        if (dd) dd.value = '';
+        if (dh) dh.value = '';
+        marcarChipsRangoAnalisis();
+        cargarAnalisis();
+    }
+
+    function verAnioAnalisis(anio) {
+        const f = state.analisis;
+        f.anio = String(anio || f.anio || new Date().getFullYear());
+        f.desde = ''; f.hasta = ''; f.rango = 'anio';
+        f.tipo = 'todos'; f.categoria = ''; f.buscar = '';
+        const setVal = (sel, val) => { const el = $(sel); if (el) el.value = val; };
+        setVal('#analisisAnio', f.anio);
+        setVal('#analisisDesde', '');
+        setVal('#analisisHasta', '');
+        setVal('#analisisTipo', 'todos');
+        setVal('#analisisCategoria', '');
+        setVal('#analisisBuscar', '');
+        marcarChipsRangoAnalisis();
+        cargarAnalisis();
+    }
+
+    async function renderAnalisis(token) {
+        const f = state.analisis;
+        if (!f.anio) f.anio = String(new Date().getFullYear());
+        const cats = state.analisisCategorias && state.analisisCategorias.length ? state.analisisCategorias : CATEGORIAS_GASTO_BASE;
+        const opcionesCats = `<option value="">Todas las categorías</option>` + cats.map(c => `<option value="${esc(c)}" ${c === f.categoria ? 'selected' : ''}>${esc(c)}</option>`).join('');
+        const tipoSel = (f.tipo === 'gastos' || f.tipo === 'gasto') ? 'gastos' : (f.tipo === 'ingreso' ? 'ingreso' : 'todos');
+        $('#viewRoot').innerHTML = `
+            <div class="page-head">
+                <div><h1>Análisis financiero</h1><p>Ingresos, gastos, ganancias y pérdidas del gimnasio por año, mes y categoría.</p></div>
+                <div class="page-actions">
+                    <div class="analisis-anio" title="Año a analizar">
+                        <span class="material-symbols-outlined">calendar_month</span>
+                        <select id="analisisAnio" aria-label="Año a analizar"><option value="${esc(f.anio)}">${esc(f.anio)}</option></select>
+                    </div>
+                    <button type="button" class="btn btn-outline" data-action="exportar-analisis"><span class="material-symbols-outlined">download</span>Exportar CSV</button>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-head">
+                    <h3><span class="material-symbols-outlined">filter_alt</span>Filtros de movimientos</h3>
+                    <span class="card-sub">El año elegido arriba define el resumen anual; aquí filtras la lista de ingresos (EN) y gastos (SA).</span>
+                </div>
+                <div class="toolbar mb-2">
+                    <div class="filtros" id="analisisRangos">${chipsRangoAnalisisHTML()}</div>
+                    <div class="toolbar-right">
+                        <input type="date" id="analisisDesde" value="${esc(f.desde)}" aria-label="Desde" style="width:auto">
+                        <span class="muted">al</span>
+                        <input type="date" id="analisisHasta" value="${esc(f.hasta)}" aria-label="Hasta" style="width:auto">
+                    </div>
+                </div>
+                <div class="toolbar">
+                    <div class="filtros">
+                        <select id="analisisTipo" aria-label="Tipo de movimiento" style="width:auto">
+                            <option value="todos" ${tipoSel === 'todos' ? 'selected' : ''}>Ingresos y gastos</option>
+                            <option value="ingreso" ${tipoSel === 'ingreso' ? 'selected' : ''}>Solo ingresos</option>
+                            <option value="gastos" ${tipoSel === 'gastos' ? 'selected' : ''}>Solo gastos</option>
+                        </select>
+                        <select id="analisisCategoria" aria-label="Categoría de gasto" style="width:auto">${opcionesCats}</select>
+                    </div>
+                    <div class="search-box">
+                        <span class="material-symbols-outlined">search</span>
+                        <input id="analisisBuscar" type="search" placeholder="Buscar descripción, socio, categoría..." value="${esc(f.buscar)}" style="min-width:230px" aria-label="Buscar movimientos">
+                    </div>
+                </div>
+            </div>
+            <div id="analisisResultados" class="analisis-resultados">${skeleCargandoInline('Calculando el análisis financiero...')}</div>`;
+        await cargarAnalisis();
+    }
+
+    async function cargarAnalisis() {
+        const cont = $('#analisisResultados');
+        if (!cont) return;
+        const f = state.analisis;
+        if (!f.anio) f.anio = String(new Date().getFullYear());
+        const params = new URLSearchParams();
+        params.set('anio', f.anio);
+        if (f.desde) params.set('desde', f.desde);
+        if (f.hasta) params.set('hasta', f.hasta);
+        if (f.tipo && f.tipo !== 'todos') params.set('tipo', f.tipo);
+        if (f.categoria) params.set('categoria', f.categoria);
+        if (f.buscar) params.set('buscar', f.buscar);
+        try {
+            const data = await api('/api/finanzas/analisis?' + params.toString());
+            const cont2 = $('#analisisResultados');
+            if (!cont2) return;
+            const d = data.data;
+            state.analisisData = d;
+            state.analisis.anio = String(d.anio);
+            if (Array.isArray(d.categoriasDisponibles) && d.categoriasDisponibles.length) {
+                state.analisisCategorias = d.categoriasDisponibles;
+            }
+            const selAnio = $('#analisisAnio');
+            if (selAnio) {
+                selAnio.innerHTML = (d.anios || []).map(a => `<option value="${Number(a)}" ${Number(a) === Number(d.anio) ? 'selected' : ''}>${Number(a)}${Number(a) === Number(d.anioActual) ? ' · actual' : ''}</option>`).join('');
+                selAnio.value = String(d.anio);
+            }
+            const selCat = $('#analisisCategoria');
+            if (selCat) {
+                const valor = f.categoria || '';
+                selCat.innerHTML = `<option value="">Todas las categorías</option>` + state.analisisCategorias.map(c => `<option value="${esc(c)}" ${c === valor ? 'selected' : ''}>${esc(c)}</option>`).join('');
+            }
+            cont2.innerHTML = analisisHTML(d);
+            marcarChipsRangoAnalisis();
+        } catch (err) {
+            if (cont.isConnected) {
+                cont.innerHTML = `<div class="tabla-vacia card"><span class="material-symbols-outlined">error</span><strong>No se pudo cargar el análisis financiero</strong>${esc(err.message)}</div>`;
+            }
+        }
+    }
+
+    function analisisHTML(d) {
+        const r = d.resumen || {};
+        const anio = d.anio;
+        const f = state.analisis;
+        const sinDatos = !Number(r.ingresos) && !Number(r.gastos);
+        const perdida = !!r.esPerdida;
+        const margenTexto = Number(r.ingresos) > 0 ? fmtPorcentaje(r.margen) : '—';
+
+        // 1) Tarjetas del año seleccionado
+        const cards = [
+            statCard('trending_up', 'azul', fmtDinero(r.ingresos), `Ingresos ${anio}`, `${fmtNumero(r.cantidadIngresos)} pago(s) activo(s)`),
+            statCard('receipt_long', 'rojo', fmtDinero(r.gastos), `Gastos ${anio}`, `${fmtNumero(r.cantidadGastos)} gasto(s) activo(s)`),
+            statCard(perdida ? 'warning' : 'savings', perdida ? 'rojo' : 'verde', fmtDinero(Math.abs(r.resultado)), perdida ? `Pérdida ${anio}` : `Ganancia ${anio}`, perdida ? 'Los gastos superan a los ingresos' : 'Ingresos menos gastos del año'),
+            statCard(Number(r.margen) >= 0 ? 'percent' : 'trending_down', Number(r.margen) >= 0 ? 'verde' : 'rojo', esc(margenTexto), 'Margen de ganancia', 'Resultado / ingresos del año')
+        ].join('');
+
+        // 2) Serie mensual (gráfico + tabla)
+        const mesActual = Number(String(d.fecha || '').slice(5, 7));
+        const filasMeses = (d.mensual || []).map(m => {
+            const vacio = !Number(m.ingresos) && !Number(m.gastos);
+            const esMesActual = d.esAnioActual && Number(m.mes) === mesActual;
+            const claseRes = m.resultado < 0 ? 'monto-gasto' : (m.resultado > 0 ? 'monto-ingreso' : '');
+            const margen = Number(m.ingresos) > 0 ? fmtPorcentaje(m.margen) : '—';
+            return `<tr class="${vacio ? 'fila-sin-datos' : ''} ${esMesActual ? 'fila-actual' : ''}">
+                <td><strong>${esc(capitalizar(m.nombre))}</strong>${esMesActual ? ' <span class="chip chip-info">Mes actual</span>' : ''}</td>
+                <td class="col-num">${Number(m.ingresos) ? fmtDinero(m.ingresos) : '<span class="muted">—</span>'}</td>
+                <td class="col-num">${Number(m.gastos) ? fmtDinero(m.gastos) : '<span class="muted">—</span>'}</td>
+                <td class="col-num ${vacio ? '' : claseRes}">${vacio ? '<span class="muted">—</span>' : `<strong>${fmtDinero(m.resultado)}</strong>`}</td>
+                <td class="col-num">${esc(margen)}</td>
+            </tr>`;
+        }).join('');
+        const filaTotal = `<tr class="fila-total">
+            <td><strong>Total ${esc(anio)}</strong></td>
+            <td class="col-num">${fmtDinero(r.ingresos)}</td>
+            <td class="col-num">${fmtDinero(r.gastos)}</td>
+            <td class="col-num ${perdida ? 'monto-gasto' : (Number(r.resultado) > 0 ? 'monto-ingreso' : '')}"><strong>${fmtDinero(r.resultado)}</strong></td>
+            <td class="col-num">${esc(margenTexto)}</td>
+        </tr>`;
+
+        const cardMensual = `<div class="card">
+            <div class="card-head">
+                <h3><span class="material-symbols-outlined">bar_chart</span>Ingresos vs. gastos mes a mes</h3>
+                <div class="chart-legend"><span><i class="legend-dot ingresos"></i>Ingresos</span><span><i class="legend-dot gastos"></i>Gastos</span></div>
+            </div>
+            <div class="chart-analisis">${chartHTML(d.mensual || [])}</div>
+        </div>
+        <div class="card tabla-card">
+            <div class="table-wrap"><table class="tabla">
+                <thead><tr><th>Mes</th><th class="col-num">Ingresos</th><th class="col-num">Gastos</th><th class="col-num">Resultado</th><th class="col-num">Margen</th></tr></thead>
+                <tbody>${filasMeses}${filaTotal}</tbody>
+            </table></div>
+        </div>`;
+
+        // 3) Gastos por categoría
+        const cats = d.categorias || [];
+        const maxCat = Math.max(1, ...cats.map(c => Number(c.total) || 0));
+        const catsHTML = cats.length
+            ? `<div class="cat-lista">${cats.map((c, i) => `
+                <div class="cat-item">
+                    <div class="cat-head">
+                        <strong>${esc(c.categoria)}</strong>
+                        <span>${fmtDinero(c.total)} <small class="muted">· ${esc(fmtPorcentaje(c.porcentaje))} · ${fmtNumero(c.cantidad)} gasto(s)</small></span>
+                    </div>
+                    <div class="cat-barra"><span class="cat-fill cat-${i % 7}" style="width:${Math.max(2, Math.round((Number(c.total) / maxCat) * 100))}%"></span></div>
+                </div>`).join('')}</div>`
+            : `<div class="vacio"><span class="material-symbols-outlined">donut_small</span><strong>Sin gastos registrados en ${esc(anio)}</strong>Los gastos activos del año se reparten aquí por categoría.</div>`;
+
+        // 4) Comparativo entre años
+        const filasAnios = (d.comparativo || []).map(c => {
+            const esActual = Number(c.anio) === Number(anio);
+            const esAnioEnCurso = Number(c.anio) === Number(d.anioActual);
+            const claseRes = c.resultado < 0 ? 'monto-gasto' : (c.resultado > 0 ? 'monto-ingreso' : '');
+            return `<tr class="${esActual ? 'fila-actual' : ''}">
+                <td class="nowrap"><strong>${esc(c.anio)}</strong>${esAnioEnCurso ? ' <span class="chip chip-info">Actual</span>' : ''}${esActual ? ' <span class="chip chip-activo">Viendo</span>' : ''}</td>
+                <td class="col-num">${fmtDinero(c.ingresos)}</td>
+                <td class="col-num">${fmtDinero(c.gastos)}</td>
+                <td class="col-num ${claseRes}"><strong>${fmtDinero(c.resultado)}</strong>${c.esPerdida ? ' <small class="muted">pérdida</small>' : ''}</td>
+                <td class="col-num">${Number(c.ingresos) > 0 ? esc(fmtPorcentaje(c.margen)) : '<span class="muted">—</span>'}</td>
+                <td class="col-num">${variacionHTML(c.variacionIngresos, true)}</td>
+                <td class="col-num">${variacionHTML(c.variacionGastos, false)}</td>
+                <td class="col-acciones">${esActual ? '' : `<button type="button" class="btn btn-sm btn-outline" data-action="analisis-ver-anio" data-anio="${esc(c.anio)}" title="Analizar ${esc(c.anio)}">Ver año</button>`}</td>
+            </tr>`;
+        }).join('');
+
+        // 5) Movimientos del rango filtrado
+        const tm = d.totalesMovimientos || {};
+        const movs = d.movimientos || [];
+        const perdidaRango = Number(tm.resultado) < 0;
+        const miniMovs = [
+            miniStat('payments', 'verde', fmtDinero(tm.ingresos), 'Ingresos del rango', `${fmtNumero(tm.cantidadIngresos)} movimiento(s)`),
+            miniStat('receipt_long', 'rojo', fmtDinero(tm.gastos), 'Gastos del rango', `${fmtNumero(tm.cantidadGastos)} movimiento(s)`),
+            miniStat(perdidaRango ? 'warning' : 'savings', perdidaRango ? 'rojo' : 'verde', fmtDinero(tm.resultado), perdidaRango ? 'Pérdida del rango' : 'Ganancia del rango', 'Ingresos menos gastos')
+        ].join('');
+        const filasMovs = movs.map(m => {
+            const ingreso = m.Tipo === 'Ingreso';
+            return `<tr>
+                <td class="nowrap">${esc(fmtFecha(m.Fecha))}</td>
+                <td class="nowrap"><span class="chip ${ingreso ? 'chip-ingreso' : 'chip-gasto'}">${ingreso ? 'Ingreso' : 'Gasto'}</span> <small class="muted">${esc(m.Naturaleza)}</small></td>
+                <td><strong>${esc(m.Descripcion || '—')}</strong>${m.Notas ? `<br><small class="muted">${esc(m.Notas)}</small>` : ''}</td>
+                <td>${m.Categoria ? `<span class="chip chip-neutral">${esc(m.Categoria)}</span>` : '<span class="muted">—</span>'}</td>
+                <td>${m.Detalle ? esc(m.Detalle) : '<span class="muted">—</span>'}</td>
+                <td>${m.SocioNombre ? esc(m.SocioNombre) : '<span class="muted">—</span>'}</td>
+                <td class="col-num ${ingreso ? 'monto-ingreso' : 'monto-gasto'}"><strong>${ingreso ? '+' : '-'}${fmtDinero(m.Monto)}</strong></td>
+            </tr>`;
+        }).join('');
+        const movsHTML = movs.length
+            ? `<div class="table-wrap"><table class="tabla">
+                    <thead><tr><th>Fecha</th><th>Movimiento</th><th>Descripción</th><th>Categoría / Plan</th><th>Detalle</th><th>Socio</th><th class="col-num">Monto</th></tr></thead>
+                    <tbody>${filasMovs}</tbody>
+                </table></div>`
+            : `<div class="tabla-vacia"><span class="material-symbols-outlined">search_off</span><strong>Sin movimientos con estos filtros</strong>Prueba otro rango de fechas, tipo, categoría o búsqueda.</div>`;
+        const subMovs = `${fmtFecha(d.rango.desde)} al ${fmtFecha(d.rango.hasta)} · ${d.movimientosTruncados ? `mostrando ${fmtNumero(movs.length)} de ${fmtNumero(d.movimientosTotal)}` : `${fmtNumero(movs.length)} movimiento(s)`}`;
+
+        const bannerVacio = sinDatos
+            ? `<div class="banner"><span class="material-symbols-outlined">info</span><div class="banner-txt">No hay pagos ni gastos activos registrados en <strong>${esc(anio)}</strong>. Elige otro año en el selector o revisa los movimientos de otro rango.</div></div>`
+            : '';
+
+        return `
+            ${bannerVacio}
+            ${bloqueHTML(`Resumen de ${anio}`, 'Ingresos, gastos, resultado y margen de todo el año', `<div class="stat-grid">${cards}</div>`)}
+            ${bloqueHTML(`Evolución mensual de ${anio}`, 'Comparativa mes a mes de ingresos y gastos; los meses sin movimientos aparecen atenuados', cardMensual)}
+            ${bloqueHTML(`Gastos por categoría · ${anio}`, 'Reparto porcentual de los gastos activos del año', `<div class="card">${catsHTML}</div>`)}
+            ${bloqueHTML('Comparativo por año', 'Todos los años con actividad, ordenados del más reciente al más antiguo', `<div class="card tabla-card">
+                <div class="table-wrap"><table class="tabla">
+                    <thead><tr><th>Año</th><th class="col-num">Ingresos</th><th class="col-num">Gastos</th><th class="col-num">Resultado</th><th class="col-num">Margen</th><th class="col-num">Var. ingresos</th><th class="col-num">Var. gastos</th><th class="col-acciones"></th></tr></thead>
+                    <tbody>${filasAnios}</tbody>
+                </table></div>
+            </div>`)}
+            ${bloqueHTML('Movimientos', 'Pagos e ingresos (EN) y gastos (SA) activos del rango seleccionado', `<div class="card">
+                <div class="card-head">
+                    <h3><span class="material-symbols-outlined">list_alt</span>Listado de movimientos</h3>
+                    <span class="card-sub">${esc(subMovs)}</span>
+                </div>
+                <div class="resumen-grid mb-2">${miniMovs}</div>
+                ${movsHTML}
+            </div>`)}`;
+    }
+
+    function exportarAnalisisCSV() {
+        const d = state.analisisData;
+        const filas = (d && d.movimientos) || [];
+        if (!filas.length) {
+            toast('No hay movimientos para exportar con los filtros actuales.', 'info');
+            return;
+        }
+        const columnas = [
+            { clave: 'Fecha', titulo: 'Fecha', valor: f => fmtFecha(f.Fecha) },
+            { clave: 'Tipo', titulo: 'Tipo' },
+            { clave: 'Naturaleza', titulo: 'Naturaleza' },
+            { clave: 'Descripcion', titulo: 'Descripción' },
+            { clave: 'Categoria', titulo: 'Categoría / Plan', valor: f => f.Categoria || '' },
+            { clave: 'Detalle', titulo: 'Detalle', valor: f => f.Detalle || '' },
+            { clave: 'SocioNombre', titulo: 'Socio', valor: f => f.SocioNombre || '' },
+            { clave: 'Notas', titulo: 'Notas', valor: f => f.Notas || '' },
+            { clave: 'Monto', titulo: 'Monto', valor: f => Number(f.Monto || 0).toFixed(2) }
+        ];
+        const csv = U.generarCSV(filas, columnas);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `analisis-financiero-${d.anio}-${U.hoyISO()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        toast(`${fmtNumero(filas.length)} movimiento(s) exportado(s) en CSV.`, 'ok');
+    }
+
     // ==================== ASISTENCIA ====================
     async function renderAsistencia(token) {
         const hoy = U.hoyISO();
@@ -3552,6 +3939,7 @@
         planes: renderPlanes,
         pagos: renderPagos,
         gastos: renderGastos,
+        analisis: renderAnalisis,
         asistencia: renderAsistencia,
         recordatorios: renderRecordatorios,
         usuarios: renderUsuarios,
